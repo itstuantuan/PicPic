@@ -2,10 +2,20 @@
 
 Flutter 姿势引导相机。选择一个人偶，点击顶部提示查看三个动作步骤，拖动、双指缩放或旋转人偶。工具栏支持网格、镜像和透明度。使用实时取景拍照后，可把没有人偶的原始照片保存到系统相册。支持三秒倒计时。
 
+首次启动按设备系统地区选择登录方式。中国大陆（CN）使用 +86 手机号和短信验证码，其他地区使用 Google。登录成功后进入相机，重启恢复会话，顶部退出按钮可清除本机登录状态。
+
+## 账号与接口配置
+
+把 `env/development.json` 复制为 `env/development.local.json`。生产构建同样从 `env/production.json` 创建本地配置。填写账号服务分配给 PicPic 的 `API_PRODUCT`、对应平台的 `API_SECRET_KEY`，并设置 `API_PLATFORM` 为 `ios` 或 `android`。`ACCOUNT_BASE_URL` 指向账号服务，`API_BASE_URL` 填 PicPic 业务 API 地址。
+
+Google 登录需要 Web 类型的 `GOOGLE_SERVER_CLIENT_ID`。iOS 另需绑定 `com.poseguide.picpic` 的 `GOOGLE_IOS_CLIENT_ID`；Android 需在同一 Google OAuth 项目登记包名 `com.poseguide.picpic` 和实际构建签名的 SHA-1。后端应接受对应 Web Client ID 签发的 ID token。iOS 每次切换配置文件时，先用同一份配置生成回调 scheme。
+
+    python3 scripts/configure_google_sign_in.py --config env/development.local.json
+
 在真机上运行：
 
     flutter pub get
-    flutter run
+    flutter run --dart-define-from-file=env/development.local.json
 
 无摄像头或相机权限未开启时，可选择示例取景，使用项目自带的街景和24 款姿势人偶试用。示例快门仅预览。
 

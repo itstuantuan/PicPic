@@ -4,6 +4,8 @@ import 'package:camera/camera.dart';
 import 'package:gal/gal.dart';
 
 import 'shoot_session.dart';
+import 'features/auth/account_service.dart';
+import 'features/auth/auth_gate.dart';
 
 import 'package:flutter/material.dart';
 
@@ -18,7 +20,10 @@ class PoseDemo extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     title: 'PicPic',
     theme: ThemeData.dark(useMaterial3: true),
-    home: Viewfinder(demo: demo),
+    home: AuthGate(
+      service: account,
+      builder: (logout) => Viewfinder(demo: demo, onLogout: logout),
+    ),
   );
 }
 
@@ -158,7 +163,8 @@ enum Pose {
 }
 
 class Viewfinder extends StatefulWidget {
-  const Viewfinder({super.key, required this.demo});
+  const Viewfinder({super.key, required this.demo, this.onLogout});
+  final VoidCallback? onLogout;
   final bool demo;
   @override
   State<Viewfinder> createState() => _ViewfinderState();
@@ -433,6 +439,12 @@ class _ViewfinderState extends State<Viewfinder> {
                               shadows: [Shadow(blurRadius: 6)],
                             ),
                           ),
+                          if (widget.onLogout != null)
+                            IconButton(
+                              tooltip: '退出登录',
+                              onPressed: working ? null : widget.onLogout,
+                              icon: const Icon(Icons.logout),
+                            ),
                           const Spacer(),
                           if (!preview)
                             DecoratedBox(

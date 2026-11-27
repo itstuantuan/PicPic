@@ -1,1 +1,3 @@
 #include "Generated.xcconfig"
+GOOGLE_REVERSED_CLIENT_ID = com.poseguide.picpic.google-unconfigured
+#include? "GoogleSignIn.local.xcconfig"
