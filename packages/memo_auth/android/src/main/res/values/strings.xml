@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="memo_auth_one_click_login">Log in with this phone number</string>
+    <string name="memo_auth_other_phone_login">Log in with another phone number</string>
+    <string name="memo_auth_user_agreement">User Agreement</string>
+    <string name="memo_auth_privacy_policy">Privacy Policy</string>
+    <string name="memo_auth_headline_1">ViiTorCam</string>
+    <string name="memo_auth_headline_2">Sign in</string>
+    <string name="memo_auth_tagline"></string>
+</resources>

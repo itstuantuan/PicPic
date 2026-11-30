@@ -1,7 +1,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:picpic/features/catalog.dart';
-import 'package:picpic/features/pose_vision.dart';
+import 'package:viitor_cam/features/catalog.dart';
+import 'package:viitor_cam/features/pose_vision.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

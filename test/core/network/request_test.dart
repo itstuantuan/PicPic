@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:picpic/core/network/api_client.dart';
-import 'package:picpic/core/network/request_controller.dart';
+import 'package:viitor_cam/core/network/api_client.dart';
+import 'package:viitor_cam/core/network/request_controller.dart';
 
 void main() {
   test('请求携带参数和 token，并支持模型转换和清除 token', () async {

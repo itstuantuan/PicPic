@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="memo_auth_one_click_login">本机号码一键登录</string>
+    <string name="memo_auth_other_phone_login">其他手机号登录</string>
+    <string name="memo_auth_user_agreement">《服务协议》</string>
+    <string name="memo_auth_privacy_policy">《隐私协议》</string>
+    <string name="memo_auth_headline_1">ViiTorCam</string>
+    <string name="memo_auth_headline_2">登录</string>
+    <string name="memo_auth_tagline"></string>
+</resources>

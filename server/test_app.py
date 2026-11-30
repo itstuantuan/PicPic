@@ -96,3 +96,13 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual(self.create().status_code,503)
         self.assertEqual(self.client.post(self.path+"?kind=edit&style=Vintage",content=b"invalid").status_code,422)
         self.assertEqual(self.client.get("/jobs").json(),[])
+
+    def test_account_cleanup_only_removes_current_owner(self):
+        self.assertEqual(self.create().status_code, 200)
+        self.uid = "owner2"
+        self.assertEqual(self.create().status_code, 200)
+        self.assertEqual(self.client.delete("/me/studio-data").status_code, 204)
+        self.assertEqual(self.client.delete("/me/studio-data").status_code, 204)
+        self.assertEqual(self.client.get("/jobs").json(), [])
+        self.uid = "owner1"
+        self.assertEqual(len(self.client.get("/jobs").json()), 1)

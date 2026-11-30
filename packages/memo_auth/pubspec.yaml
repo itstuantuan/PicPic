@@ -1,0 +1,21 @@
+name: memo_auth
+description: Carrier authentication and iOS Alipay sign-in for ViiTorCam.
+publish_to: "none"
+version: 1.0.0
+
+environment:
+  sdk: ^3.10.4
+  flutter: ">=3.38.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      ios:
+        pluginClass: LDMemoAuthPlugin
+      android:
+        package: com.viitor.memo_auth
+        pluginClass: MemoAuthPlugin

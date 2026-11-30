@@ -4,8 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_sign_in/google_sign_in.dart';
-import 'package:picpic/core/network/api_client.dart';
-import 'package:picpic/features/auth/account_service.dart';
+import 'package:viitor_cam/core/network/api_client.dart';
+import 'package:viitor_cam/features/auth/account_service.dart';
 
 import 'account_service_test.dart' show StubAdapter, FailingStore;
 
@@ -14,7 +14,7 @@ Map<String, dynamic> googleSessionData() => {
   'uid': '42',
   'nick': 'Google User',
   'email': 'user@example.com',
-  'product': 'picpic',
+  'product': 'ViiTorCam',
   'platform': 'ios',
   'token': 'business-token',
 };
@@ -50,7 +50,7 @@ void main() {
       baseUrl: 'https://account-api.ilivedata.com',
       dio: Dio()..httpClientAdapter = adapter,
       signer: const RequestSigner(
-        product: 'picpic',
+        product: 'ViiTorCam',
         platform: 'ios',
         secretKey: 'test-key',
       ),
@@ -78,7 +78,7 @@ void main() {
       'ip': '',
       'utm_source': '',
       'uuid': 'device-ios',
-      'product': 'picpic',
+      'product': 'ViiTorCam',
       'platform': 'ios',
     });
     expect(adapter.options.headers['Authorization'], isNotEmpty);

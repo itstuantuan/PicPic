@@ -1,10 +1,16 @@
 import 'dart:io';
 
+import 'business_api.dart';
+
+import 'package:flutter/foundation.dart';
+
 import 'package:path/path.dart' as paths;
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:sqflite/sqflite.dart';
 
+final businessProvider = Provider<BusinessApi?>((ref) => null);
+final logoutProvider = Provider<VoidCallback?>((ref) => null);
 final databaseProvider = Provider<Database>(
   (ref) => throw StateError('数据库尚未初始化'),
 );
@@ -29,6 +35,8 @@ class NotebookData {
   final List<Map<String, Object?>> uses, plans, items, photos;
 }
 
+const pendingFavoriteSchema =
+    'CREATE TABLE favorite_changes(id TEXT PRIMARY KEY, saved INTEGER NOT NULL)';
 const customPoseSchema =
     'CREATE TABLE custom_poses(id TEXT PRIMARY KEY, name TEXT NOT NULL, aspect REAL NOT NULL, svg TEXT NOT NULL, rig TEXT NOT NULL)';
 Future<Database> openNotebook({
@@ -37,11 +45,18 @@ Future<Database> openNotebook({
 }) => (factory ?? databaseFactory).openDatabase(
   path,
   options: OpenDatabaseOptions(
-    version: 2,
+    version: 3,
     onUpgrade: (db, old, v) async {
       if (old < 2) await db.execute(customPoseSchema);
+      if (old < 3) {
+        await db.execute(pendingFavoriteSchema);
+        await db.execute(
+          'INSERT INTO favorite_changes SELECT id,1 FROM favorites',
+        );
+      }
     },
     onCreate: (db, v) async {
+      await db.execute(pendingFavoriteSchema);
       await db.execute(customPoseSchema);
       await db.execute('CREATE TABLE favorites(id TEXT PRIMARY KEY)');
       await db.execute(
@@ -66,7 +81,29 @@ Future<Database> openNotebook({
 class Notebook extends AsyncNotifier<NotebookData> {
   Database get db => ref.read(databaseProvider);
   @override
-  Future<NotebookData> build() => read();
+  Future<NotebookData> build() async {
+    final api = ref.watch(businessProvider);
+    if (api != null) {
+      try {
+        final pending = await db.query('favorite_changes');
+        for (final row in pending) {
+          await api.favorite(row['id'] as String, row['saved'] == 1);
+        }
+        final saved = await api.favorites();
+        await db.transaction((tx) async {
+          await tx.delete('favorite_changes');
+          await tx.delete('favorites');
+          for (final id in saved) {
+            await tx.insert('favorites', {'id': id});
+          }
+        });
+      } on Exception {
+        /* Keep this account’s offline copy. */
+      }
+    }
+    return read();
+  }
+
   Future<NotebookData> read() async {
     final user = await db.query('profile');
     final rows = await db.query('photos', orderBy: 'id DESC');
@@ -98,8 +135,28 @@ class Notebook extends AsyncNotifier<NotebookData> {
   }
 
   Future<void> favorite(String id) async {
+    final api = ref.read(businessProvider);
+    if (api != null) {
+      final save = !(state.asData?.value.favorites.contains(id) ?? false);
+      await api.favorite(id, save);
+      if (save) {
+        await db.insert('favorites', {
+          'id': id,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      } else {
+        await db.delete('favorites', where: 'id=?', whereArgs: [id]);
+      }
+      await refresh();
+      return;
+    }
     await db.transaction((t) async {
-      if (await t.delete('favorites', where: 'id=?', whereArgs: [id]) == 0) {
+      final save =
+          await t.delete('favorites', where: 'id=?', whereArgs: [id]) == 0;
+      await t.insert('favorite_changes', {
+        'id': id,
+        'saved': save ? 1 : 0,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      if (save) {
         await t.insert('favorites', {'id': id});
       }
     });
@@ -112,6 +169,33 @@ class Notebook extends AsyncNotifier<NotebookData> {
       [id, DateTime.now().microsecondsSinceEpoch],
     );
     await refresh();
+  }
+
+  Future<void> clearAccountData() async {
+    final dir = await ref.read(photoDirectoryProvider)();
+    final photos = await db.query('photos', columns: ['path']);
+    for (final row in photos) {
+      final name = row['path'] as String;
+      final path = paths.normalize(paths.join(dir.path, name));
+      if (paths.isWithin(paths.join(dir.path, 'photos'), path)) {
+        final file = File(path);
+        if (await file.exists()) await file.delete();
+      }
+    }
+    await db.transaction((tx) async {
+      for (final table in [
+        'favorites',
+        'favorite_changes',
+        'usage',
+        'profile',
+        'items',
+        'plans',
+        'photos',
+        'custom_poses',
+      ]) {
+        await tx.delete(table);
+      }
+    });
   }
 
   Future<void> rename(String value) async {

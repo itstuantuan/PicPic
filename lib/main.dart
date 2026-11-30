@@ -2,6 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'dart:convert';
+
+import 'package:sqflite/sqflite.dart';
+
+import 'features/auth/auth_gate.dart';
+import 'features/auth/account_service.dart';
+import 'features/business_api.dart';
 import 'features/catalog.dart';
 import 'features/studio_pages.dart';
 import 'features/custom_pose.dart';
@@ -12,15 +19,81 @@ import 'features/pages.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Pose.load();
-  final db = await openNotebook();
-  for (final row in await db.query('custom_poses')) {
-    Pose.registerCustom(row);
-  }
   runApp(
-    ProviderScope(
-      overrides: [databaseProvider.overrideWithValue(db)],
-      child: const PicPic(),
+    MaterialApp(
+      debugShowCheckedModeBanner: false,
+      home: AuthGate(
+        service: account,
+        builder: (logout) {
+          final session = account.session!;
+          return AccountWorkspace(
+            key: ValueKey(session.uid),
+            session: session,
+            logout: logout,
+          );
+        },
+      ),
     ),
+  );
+}
+
+class AccountWorkspace extends StatefulWidget {
+  const AccountWorkspace({
+    super.key,
+    required this.session,
+    required this.logout,
+  });
+  final AccountSession session;
+  final VoidCallback logout;
+  @override
+  State<AccountWorkspace> createState() => _AccountWorkspaceState();
+}
+
+class _AccountWorkspaceState extends State<AccountWorkspace> {
+  late final api = BusinessApi.forSession(widget.session.token);
+  late final Future<Database> database = open();
+  Future<Database> open() async {
+    final key = base64Url.encode(utf8.encode(widget.session.uid));
+    final db = await openNotebook(path: 'viitorcam-$key.sqlite');
+    final custom = await db.query('custom_poses');
+    if (mounted) {
+      for (final pose in Pose.values.where((p) => p.category == '自定义')) {
+        Pose.rigs.remove(pose.id);
+      }
+      Pose.values.removeWhere((p) => p.category == '自定义');
+      for (final row in custom) {
+        Pose.registerCustom(row);
+      }
+    }
+    return db;
+  }
+
+  @override
+  void dispose() {
+    api?.close();
+    database.then((db) => db.close(), onError: (_) {});
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Database>(
+    future: database,
+    builder: (context, s) {
+      if (s.hasError) {
+        return const Scaffold(body: Center(child: Text('无法打开账号数据')));
+      }
+      if (!s.hasData) {
+        return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      }
+      return ProviderScope(
+        overrides: [
+          databaseProvider.overrideWithValue(s.data!),
+          businessProvider.overrideWithValue(api),
+          logoutProvider.overrideWithValue(widget.logout),
+        ],
+        child: const PicPic(),
+      );
+    },
   );
 }
 
@@ -130,7 +203,7 @@ class _PicPicState extends State<PicPic> {
 
   @override
   Widget build(BuildContext context) => MaterialApp.router(
-    title: 'PicPic',
+    title: 'ViiTorCam',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       colorScheme: const ColorScheme.dark(

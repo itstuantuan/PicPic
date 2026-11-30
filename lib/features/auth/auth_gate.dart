@@ -1,5 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
+import 'additional_login.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -89,6 +93,11 @@ class _LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<_LoginPage> {
+  bool? phoneOverride;
+  bool get showPhone => phoneOverride ?? widget.phoneRegion;
+  bool emailMode = false;
+  final email = TextEditingController();
+  final password = TextEditingController();
   final phone = TextEditingController();
   final code = TextEditingController();
   final cancel = CancelToken();
@@ -111,18 +120,50 @@ class _LoginPageState extends State<_LoginPage> {
   void dispose() {
     timer?.cancel();
     cancel.cancel();
+    email.dispose();
+    password.dispose();
     phone.dispose();
     code.dispose();
     super.dispose();
   }
 
-  Future<void> submit({bool sendCode = false}) async {
+  Future<void> submit({bool sendCode = false, LoginMethod? method}) async {
     if (busy) return;
     setState(() {
       busy = true;
       feedback = null;
     });
     try {
+      var consent = false;
+      if (method == LoginMethod.fusion) {
+        const terms = String.fromEnvironment('TERMS_URL');
+        const privacy = String.fromEnvironment('PRIVACY_URL');
+        if (terms.isEmpty || privacy.isEmpty) {
+          throw StateError('请先配置服务协议和隐私政策地址');
+        }
+        consent =
+            await showDialog<bool>(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: const Text('本机号码一键登录'),
+                content: const SelectableText(
+                  '使用本机号码登录需要通过运营商验证。\n服务协议：$terms\n隐私政策：$privacy',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('取消'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text('同意并继续'),
+                  ),
+                ],
+              ),
+            ) ??
+            false;
+        if (!consent || !mounted) return;
+      }
       if (sendCode) {
         await widget.service.sendPhoneVerify(
           phone: number,
@@ -130,7 +171,15 @@ class _LoginPageState extends State<_LoginPage> {
         );
         feedback = '验证码已发送';
       } else {
-        final value = widget.phoneRegion
+        final value = method != null
+            ? await widget.service.additionalLogin(
+                method,
+                email: email.text,
+                password: password.text,
+                fusionConsent: consent,
+                cancelToken: cancel,
+              )
+            : showPhone
             ? await widget.service.phoneVerifyLogin(
                 phone: number,
                 code: code.text,
@@ -139,6 +188,10 @@ class _LoginPageState extends State<_LoginPage> {
             : await widget.service.googleLogin(cancelToken: cancel);
         if (mounted) widget.onLogin(value);
       }
+    } on PhoneFallback {
+      phoneOverride = true;
+      emailMode = false;
+      feedback = '请使用手机号和验证码登录';
     } catch (error) {
       feedback = switch (error) {
         GoogleLoginException e => e.cancelled ? null : e.message,
@@ -175,11 +228,24 @@ class _LoginPageState extends State<_LoginPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'PicPic',
+                    'ViiTorCam',
                     style: Theme.of(context).textTheme.displayMedium,
                   ),
                   const SizedBox(height: 24),
-                  if (widget.phoneRegion) ...[
+                  if (emailMode) ...[
+                    TextField(
+                      controller: email,
+                      enabled: !busy,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(labelText: "邮箱"),
+                    ),
+                    TextField(
+                      controller: password,
+                      enabled: !busy,
+                      obscureText: true,
+                      decoration: const InputDecoration(labelText: "密码"),
+                    ),
+                  ] else if (showPhone) ...[
                     TextField(
                       controller: phone,
                       enabled: !busy,
@@ -230,13 +296,53 @@ class _LoginPageState extends State<_LoginPage> {
                   FilledButton(
                     onPressed:
                         busy ||
-                            (widget.phoneRegion &&
+                            (!emailMode &&
+                                showPhone &&
                                 (!validPhone || code.text.isEmpty))
                         ? null
-                        : () => submit(),
+                        : () => submit(
+                            method: emailMode ? LoginMethod.email : null,
+                          ),
                     child: Text(
-                      widget.phoneRegion ? '登录' : 'Sign in with Google',
+                      emailMode || showPhone ? '登录' : 'Sign in with Google',
                     ),
+                  ),
+                  ExpansionTile(
+                    title: const Text('其他登录方式'),
+                    children: [
+                      TextButton(
+                        onPressed: busy
+                            ? null
+                            : () => setState(() {
+                                phoneOverride = !showPhone;
+                                emailMode = false;
+                                feedback = null;
+                              }),
+                        child: Text(showPhone ? '使用 Google 登录' : '使用手机验证码'),
+                      ),
+                      for (final method in LoginMethod.values)
+                        if ((method != LoginMethod.apple &&
+                                    method != LoginMethod.alipay ||
+                                defaultTargetPlatform == TargetPlatform.iOS) &&
+                            (method != LoginMethod.facebook ||
+                                defaultTargetPlatform ==
+                                    TargetPlatform.android))
+                          TextButton(
+                            onPressed: busy
+                                ? null
+                                : () {
+                                    if (method == LoginMethod.email) {
+                                      setState(() {
+                                        emailMode = true;
+                                        feedback = null;
+                                      });
+                                    } else {
+                                      submit(method: method);
+                                    }
+                                  },
+                            child: Text(method.label),
+                          ),
+                    ],
                   ),
                   if (busy) const LinearProgressIndicator(),
                   if (feedback != null)

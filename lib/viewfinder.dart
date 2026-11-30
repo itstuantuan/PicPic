@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
 
+import 'features/membership/membership_page.dart';
 import 'pose_library.dart';
 import 'poses.dart';
 import 'shoot_session.dart';
@@ -72,9 +73,8 @@ class _ViewfinderState extends State<Viewfinder> {
 
   void notice(String message) {
     if (mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
@@ -340,6 +340,18 @@ class _ViewfinderState extends State<Viewfinder> {
           active: mirrored,
           onTap: () => setState(() => mirrored = !mirrored),
         ),
+        if (enableGinMembership)
+          _Tool(
+            icon: Icons.card_membership,
+            tooltip: '会员联调',
+            onTap: working
+                ? null
+                : () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const MembershipPage(),
+                    ),
+                  ),
+          ),
         if (widget.onLogout != null)
           _Tool(
             icon: Icons.logout,
@@ -566,15 +578,11 @@ class _ViewfinderState extends State<Viewfinder> {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
               child: Text(
-                zoom == level
-                    ? '${level.toInt()}x'
-                    : '${level.toInt()}',
+                zoom == level ? '${level.toInt()}x' : '${level.toInt()}',
                 style: TextStyle(
                   fontSize: 13,
                   color: zoom == level ? Colors.white : Colors.white60,
-                  fontWeight: zoom == level
-                      ? FontWeight.w700
-                      : FontWeight.w400,
+                  fontWeight: zoom == level ? FontWeight.w700 : FontWeight.w400,
                 ),
               ),
             ),
@@ -640,8 +648,7 @@ class _Pill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    padding:
-        padding ?? const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+    padding: padding ?? const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
     decoration: const BoxDecoration(
       color: Tone.veil,
       borderRadius: BorderRadius.all(Radius.circular(26)),

@@ -2,26 +2,28 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "PicPic · 示例取景",
+      "name": "ViiTorCam · 示例取景",
       "type": "dart",
       "request": "launch",
       "program": "lib/main.dart",
       "flutterMode": "debug",
-      "toolArgs": ["--dart-define=PICPIC_DEMO=true"]
+      "toolArgs": ["--dart-define=VIITORCAM_DEMO=true", "--dart-define-from-file=env/development.local.json"]
     },
     {
-      "name": "PicPic · 真实相机",
+      "name": "ViiTorCam · 真实相机",
       "type": "dart",
       "request": "launch",
       "program": "lib/main.dart",
-      "flutterMode": "debug"
+      "flutterMode": "debug",
+      "toolArgs": ["--dart-define-from-file=env/development.local.json"]
     },
     {
-      "name": "PicPic · 真机 Release",
+      "name": "ViiTorCam · 真机 Release",
       "type": "dart",
       "request": "launch",
       "program": "lib/main.dart",
-      "flutterMode": "release"
+      "flutterMode": "release",
+      "toolArgs": ["--dart-define-from-file=env/production.local.json"]
     }
   ]
 }

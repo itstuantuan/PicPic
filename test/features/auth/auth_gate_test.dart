@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:picpic/features/auth/account_service.dart';
-import 'package:picpic/features/auth/auth_gate.dart';
+import 'package:viitor_cam/features/auth/account_service.dart';
+import 'package:viitor_cam/features/auth/auth_gate.dart';
 
 class _Account extends Fake implements AccountService {
   @override

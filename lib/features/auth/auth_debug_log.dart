@@ -20,7 +20,7 @@ abstract final class AuthDebugLog {
       updated.length > 80 ? updated.sublist(updated.length - 80) : updated,
     );
     debugPrint(line);
-    developer.log(line, name: 'picpic.auth');
+    developer.log(line, name: 'viitorcam.auth');
   }
 
   static void responseShape(String path, Object? body) {

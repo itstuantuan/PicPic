@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Full-screen number-auth page. Do not use authsdk_activity_dialog here:
+         that theme is windowIsFloating and LoginAuthActivity.onCreate is native;
+         a theme/orientation exception is swallowed and surfaces as SuperNotCalledException. -->
+    <style name="MemoAuthSdkFullScreenTheme" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@drawable/memo_auth_bg_login</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowIsTranslucent">false</item>
+    </style>
+</resources>

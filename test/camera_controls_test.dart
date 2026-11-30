@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:camera_platform_interface/camera_platform_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:picpic/features/camera.dart';
+import 'package:viitor_cam/features/camera.dart';
 
 class CameraHarness extends CameraPlatform {
   final errors = StreamController<CameraErrorEvent>.broadcast();

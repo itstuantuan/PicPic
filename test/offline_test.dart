@@ -3,8 +3,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:picpic/features/catalog.dart';
-import 'package:picpic/features/notebook.dart';
+import 'package:viitor_cam/features/catalog.dart';
+import 'package:viitor_cam/features/notebook.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {

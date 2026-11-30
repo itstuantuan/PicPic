@@ -5,8 +5,9 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:picpic/core/network/api_client.dart';
-import 'package:picpic/features/auth/account_service.dart';
+import 'package:viitor_cam/core/network/api_client.dart';
+import 'package:viitor_cam/features/auth/account_service.dart';
+import 'package:viitor_cam/features/auth/additional_login.dart';
 
 Map<String, dynamic> loginData({
   String platform = 'android',
@@ -55,24 +56,61 @@ void main() {
     service = create();
   });
 
-  test('支持后端新增的 picpic 产品，签名头与请求体保持一致', () async {
+  for (final method in LoginMethod.values.where(
+    (m) => m != LoginMethod.fusion,
+  )) {
+    test(
+      '${method.label} exchanges credentials for an account session',
+      () async {
+        final proof = {
+          'apple': 'identityToken',
+          'wechat': 'code',
+          'facebook': 'accessToken',
+          'alipay': 'auth_code',
+        };
+        final login = AccountService(
+          client: service.client,
+          store: store,
+          deviceUuidProvider: (_) async => 'device',
+          authenticateProvider: (m) async => {proof[m.name]!: 'provider-proof'},
+        );
+        adapter.response = {'status': 0, 'data': loginData()};
+        await login.additionalLogin(
+          method,
+          email: 'user@example.org',
+          password: 'test-password',
+        );
+        expect(adapter.options.uri.path, '/account/${method.endpoint}');
+        expect(adapter.body['uuid'], 'device');
+        expect(
+          adapter.body[method == LoginMethod.email
+              ? 'password'
+              : proof[method.name]],
+          method == LoginMethod.email ? 'test-password' : 'provider-proof',
+        );
+        expect((await store.read())?.token, 'test-token');
+      },
+    );
+  }
+
+  test('支持后端新增的 viitorcam 产品，签名头与请求体保持一致', () async {
     final dio = Dio()..httpClientAdapter = adapter;
-    final picpic = AccountService(
+    final viitorcam = AccountService(
       client: ApiClient(
         baseUrl: 'https://account-api.ilivedata.com',
         dio: dio,
         signer: const RequestSigner(
-          product: 'picpic',
+          product: 'ViiTorCam',
           platform: 'ios',
           secretKey: 'test-key',
         ),
       ),
       store: store,
     );
-    await picpic.sendPhoneVerify(phone: '86-15010887212');
-    expect(adapter.body['product'], 'picpic');
+    await viitorcam.sendPhoneVerify(phone: '86-15010887212');
+    expect(adapter.body['product'], 'ViiTorCam');
     expect(adapter.body['platform'], 'ios');
-    expect(adapter.options.headers['X-Product'], 'picpic');
+    expect(adapter.options.headers['X-Product'], 'ViiTorCam');
     expect(adapter.options.headers['X-Platform'], 'ios');
   });
 
@@ -295,7 +333,7 @@ void main() {
 
   test('损坏缓存被清除，跨产品平台缓存不会恢复', () async {
     FlutterSecureStorage.setMockInitialValues({
-      'picpic.account.session.test': '{broken',
+      'viitorcam.account.session.test': '{broken',
     });
     expect(await service.restoreSession(), null);
     await store.write(AccountSession.fromJson(loginData(platform: 'web')));

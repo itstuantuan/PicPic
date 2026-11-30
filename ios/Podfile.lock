@@ -1,0 +1,22 @@
+PODS:
+  - Flutter (1.0.0)
+  - memo_auth (1.0.0):
+    - Flutter
+
+DEPENDENCIES:
+  - Flutter (from `Flutter`)
+  - memo_auth (from `.symlinks/plugins/memo_auth/ios`)
+
+EXTERNAL SOURCES:
+  Flutter:
+    :path: Flutter
+  memo_auth:
+    :path: ".symlinks/plugins/memo_auth/ios"
+
+SPEC CHECKSUMS:
+  Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
+  memo_auth: 1af5cfd36223ca56a0da806a08d6266578339c7f
+
+PODFILE CHECKSUM: cdbb5631d6bc60f1021756393af5d80060fee165
+
+COCOAPODS: 1.17.0

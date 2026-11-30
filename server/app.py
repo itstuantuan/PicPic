@@ -60,6 +60,24 @@ async def owner(req: Request):
     auth = req.headers.get("authorization", "")
     if not auth.startswith("Bearer "):
         raise HTTPException(401, "请重新登录")
+    verifier = os.getenv("VIITORCAM_GIN_ME_URL")
+    if verifier:
+        parsed = httpx.URL(verifier)
+        if not (parsed.scheme == "https" or (parsed.scheme == "http" and parsed.host == "127.0.0.1")):
+            raise HTTPException(503, "身份服务配置错误")
+        try:
+            async with httpx.AsyncClient(timeout=5) as client:
+                res = await client.get(verifier, headers={"Authorization": auth})
+            if res.status_code in (401, 403):
+                raise HTTPException(401, "会话已失效")
+            res.raise_for_status()
+            body = res.json()
+            uid = body["data"]["userId"]
+            if body["code"] != 0 or type(uid) is not int or uid <= 0:
+                raise ValueError("invalid identity")
+            return f"account:{uid}"
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(503, "身份服务暂不可用") from exc
     url, key = os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_PUBLISHABLE_KEY")
     if not url or not key:
         raise HTTPException(503, "服务端尚未配置身份验证")
@@ -226,3 +244,12 @@ def image(job:UUID,which:str,uid:str=Depends(owner)):
     if not row or not row[0]:
         raise HTTPException(404,"图片不存在")
     return Response(row[0],media_type="image/jpeg",headers={"Cache-Control":"private, no-store"})
+
+
+@app.delete("/me/studio-data", status_code=204)
+def delete_studio_data(uid=Depends(owner)):
+    """Called by the account deletion adapter before it revokes the user's token."""
+    with closing(connect()) as db, db:
+        db.execute("DELETE FROM jobs WHERE owner=?", (uid,))
+        db.execute("DELETE FROM usage WHERE owner=?", (uid,))
+    return Response(status_code=204)

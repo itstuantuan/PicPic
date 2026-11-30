@@ -1,5 +1,9 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
+
+import 'additional_login.dart';
+
 import '../../core/config/app_env.dart';
 import '../../core/network/api_client.dart';
 import 'models/account_models.dart';
@@ -33,10 +37,12 @@ class AccountService {
     required this.store,
     DateTime Function()? clock,
     this.deviceUuidProvider = readDeviceUuid,
+    this.authenticateProvider = providerProof,
     GoogleIdentityProvider? googleIdentity,
   }) : _clock = clock ?? DateTime.now,
        googleIdentity = googleIdentity ?? NativeGoogleIdentityProvider();
 
+  final Future<Map<String, dynamic>> Function(LoginMethod) authenticateProvider;
   final ApiClient client;
   final SessionStore store;
   final GoogleIdentityProvider googleIdentity;
@@ -46,6 +52,7 @@ class AccountService {
   final Set<String> _sending = {};
   bool _sessionBusy = false;
   AccountSession? _session;
+
   /// 本地凭证，不代表服务器已验证 token 仍有效。
   AccountSession? get session => _session;
 
@@ -240,6 +247,103 @@ class AccountService {
     await store.write(result);
     _session = result;
     return result;
+  });
+
+  Future<AccountSession> additionalLogin(
+    LoginMethod method, {
+    String email = '',
+    String password = '',
+    bool fusionConsent = false,
+    CancelToken? cancelToken,
+  }) => _withSessionLock(() async {
+    final signer = _signer;
+    if (method == LoginMethod.email &&
+        (email.trim().isEmpty || password.isEmpty)) {
+      throw StateError('请输入邮箱和密码');
+    }
+    final common = {
+      'uuid': await _deviceUuid(),
+      'product': signer.product,
+      'platform': signer.platform,
+    };
+    Future<Map<String, dynamic>> post(
+      String endpoint,
+      Map<String, dynamic> fields,
+    ) => _post(
+      '/account/$endpoint',
+      {...common, ...fields},
+      AccountOperation.providerLogin,
+      cancelToken,
+    );
+    final Map<String, dynamic> data;
+    if (method == LoginMethod.fusion) {
+      if (!fusionConsent) throw StateError('需要同意一键登录服务协议');
+      const scheme = String.fromEnvironment('FUSION_SCHEME_CODE');
+      const terms = String.fromEnvironment('TERMS_URL');
+      const privacy = String.fromEnvironment('PRIVACY_URL');
+      if ([scheme, terms, privacy].any((v) => v.isEmpty)) {
+        throw StateError('请先配置一键登录方案和协议地址');
+      }
+      Future<String> fetch() async {
+        final reply = await post('get_fusion_auth_token', {
+          if (signer.platform == 'android') 'dev': false,
+        });
+        final token = reply['token'];
+        if (token is! String || token.isEmpty) {
+          throw StateError('账号服务未返回一键登录凭证');
+        }
+        return token;
+      }
+
+      final token = await fetch();
+      fusionHost.setMethodCallHandler((call) async {
+        if (call.method == 'fetchFusionToken') return fetch();
+        if (call.method == 'debugLog') return null;
+        if (call.method == 'verifyFusionToken') {
+          final proof = call.arguments['maskToken'];
+          if (proof is! String || proof.isEmpty) throw StateError('运营商凭证为空');
+          return post(method.endpoint, {'VerifyToken': proof});
+        }
+        throw MissingPluginException();
+      });
+      try {
+        final reply = await nativeAuth.invokeMapMethod<String, dynamic>(
+          'oneClickLogin',
+          {
+            'fusionToken': token,
+            'schemeCode': scheme,
+            'privacyChecked': false,
+            'hostConsent': fusionConsent,
+            'termsURL': terms,
+            'privacyURL': privacy,
+          },
+        );
+        if (reply?['fallbackPhone'] == true) throw const PhoneFallback();
+        if (reply?['ok'] != true) throw StateError('一键登录未完成，可使用手机验证码');
+        final user = reply?['user'];
+        data =
+            (user is String ? jsonDecode(user) : user) as Map<String, dynamic>;
+      } finally {
+        fusionHost.setMethodCallHandler(null);
+        await nativeAuth.invokeMethod<void>('dismissOneClickLogin');
+      }
+    } else {
+      final fields = method == LoginMethod.email
+          ? {'email': email.trim(), 'password': password}
+          : await authenticateProvider(method);
+      final response = await post(method.endpoint, fields);
+      final user = response['data'];
+      if (user is! Map<String, dynamic>) throw ApiDecodeException('登录响应缺少用户信息');
+      data = user;
+    }
+    final session = AccountSession.fromJson(data);
+    if (session.product != signer.product ||
+        session.platform != signer.platform) {
+      throw ApiDecodeException('登录响应的产品或平台不匹配');
+    }
+    if (cancelToken?.isCancelled == true) throw cancelToken!.cancelError!;
+    await store.write(session);
+    return _session = session;
   });
 
   /// 启动时调用。恢复本地状态；服务器鉴权接口尚未提供。

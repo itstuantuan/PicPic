@@ -4,11 +4,11 @@ import 'dart:ui' as ui;
 
 import 'package:camera/camera.dart' show CameraImage;
 import 'package:camera_platform_interface/camera_platform_interface.dart';
-import 'package:picpic/features/live_guide.dart';
+import 'package:viitor_cam/features/live_guide.dart';
 
 import 'package:flutter/services.dart';
-import 'package:picpic/features/pose_vision.dart';
-import 'package:picpic/features/catalog.dart';
+import 'package:viitor_cam/features/pose_vision.dart';
+import 'package:viitor_cam/features/catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mediapipe_vision/mediapipe_vision.dart';
 

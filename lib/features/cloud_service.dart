@@ -1,4 +1,8 @@
 import 'dart:async';
+
+import '../core/config/app_env.dart';
+import 'auth/account_service.dart';
+
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -31,12 +35,22 @@ class StudioService {
   static const project = String.fromEnvironment('SUPABASE_URL');
   static const key = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
   static bool get configured =>
+      (AppEnv.apiBaseUrl.isNotEmpty &&
+          Uri.tryParse(endpoint)?.scheme == "https") ||
       [endpoint, project].every((v) => Uri.tryParse(v)?.scheme == 'https') &&
-      key.isNotEmpty;
+          key.isNotEmpty;
   static Future<Supabase>? _init;
   static Future<String>? _session;
   static Future<String> token() async {
+    if (account.session != null && AppEnv.apiBaseUrl.isEmpty) {
+      throw const CloudIssue('请配置业务身份验证');
+    }
     if (!configured) throw const CloudIssue('云端服务尚未配置');
+    if (AppEnv.apiBaseUrl.isNotEmpty) {
+      final session = account.session;
+      if (session == null) throw const CloudIssue('请先登录');
+      return session.token;
+    }
     try {
       final supabase = await (_init ??= Supabase.initialize(
         url: project,
@@ -62,7 +76,9 @@ class StudioService {
     Uint8List? data,
     bool post = false,
   }) async {
-    final pending = _session ??= token();
+    final pending = AppEnv.apiBaseUrl.isNotEmpty
+        ? token()
+        : (_session ??= token());
     late String jwt;
     try {
       jwt = await pending;

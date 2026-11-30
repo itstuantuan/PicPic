@@ -1,10 +1,10 @@
-import 'package:picpic/features/cloud_service.dart';
+import 'package:viitor_cam/features/cloud_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:picpic/features/notebook.dart';
-import 'package:picpic/main.dart';
+import 'package:viitor_cam/features/notebook.dart';
+import 'package:viitor_cam/main.dart';
 import 'package:flutter/material.dart';
-import 'package:picpic/features/camera.dart';
-import 'package:picpic/features/catalog.dart';
+import 'package:viitor_cam/features/camera.dart';
+import 'package:viitor_cam/features/catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class MemoryNotebook extends Notebook {

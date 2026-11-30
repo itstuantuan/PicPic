@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'membership/membership_page.dart';
 import 'catalog.dart';
 import 'notebook.dart';
 
@@ -302,7 +303,17 @@ class PoseDetail extends ConsumerWidget {
         actions: [
           IconButton(
             tooltip: saved ? '取消收藏' : '收藏',
-            onPressed: () => ref.read(notebookProvider.notifier).favorite(p.id),
+            onPressed: () async {
+              try {
+                await ref.read(notebookProvider.notifier).favorite(p.id);
+              } catch (_) {
+                if (c.mounted) {
+                  ScaffoldMessenger.of(
+                    c,
+                  ).showSnackBar(const SnackBar(content: Text('收藏更新失败，请重试')));
+                }
+              }
+            },
             icon: Icon(saved ? Icons.favorite : Icons.favorite_border),
           ),
         ],
@@ -391,6 +402,14 @@ class ProfilePage extends ConsumerWidget {
           entry(Icons.collections_outlined, '我的照片', () => c.push('/photos')),
           entry(Icons.history, 'AI 生成历史', () => c.push('/ai/history')),
           entry(Icons.event_note, '拍摄计划', () => c.push('/plans')),
+          if (enableGinMembership)
+            entry(
+              Icons.card_membership,
+              '会员联调',
+              () => Navigator.of(c).push(
+                MaterialPageRoute<void>(builder: (_) => const MembershipPage()),
+              ),
+            ),
           entry(Icons.settings_outlined, '设置', () => c.push('/settings')),
         ],
       ),
@@ -434,10 +453,57 @@ class SettingsPage extends ConsumerWidget {
             await ref.read(notebookProvider.notifier).rename(value);
           }
         }),
+        if (ref.watch(logoutProvider) != null)
+          entry(Icons.logout, '退出登录', ref.read(logoutProvider)!),
+        if (ref.watch(logoutProvider) != null)
+          entry(Icons.person_remove_outlined, '注销账号', () async {
+            final api = ref.read(businessProvider);
+            if (api == null) {
+              ScaffoldMessenger.of(c)
+                  .showSnackBar(const SnackBar(content: Text('账号注销服务尚未配置')));
+              return;
+            }
+            final confirmed = await showDialog<bool>(
+              context: c,
+              builder: (d) => AlertDialog(
+                title: const Text('确认注销账号？'),
+                content: const Text('注销将清除账号业务数据。已在苹果开通的自动续订需要到苹果订阅设置中管理。'),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(d, false),
+                    child: const Text('取消'),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(d, true),
+                    child: const Text('确认注销'),
+                  ),
+                ],
+              ),
+            );
+            if (confirmed != true || !c.mounted) return;
+            try {
+              final notebook = ref.read(notebookProvider.notifier);
+              final logout = ref.read(logoutProvider);
+              await api.deleteAccount();
+              try {
+                await notebook.clearAccountData();
+              } finally {
+                logout?.call();
+              }
+            } catch (_) {
+              if (c.mounted) {
+                ScaffoldMessenger.of(c).showSnackBar(
+                  const SnackBar(content: Text('注销未完成，请确认账号服务已开通或稍后重试')),
+                );
+              }
+            }
+          }),
         const ExpansionTile(
           title: Text('隐私与数据'),
           children: [
-            ListTile(title: Text('收藏、计划和使用记录保存在本机。相机照片仅在你选择保存时写入系统相册。')),
+            ListTile(
+              title: Text('计划和使用记录保存在本机。配置业务服务后，收藏按账号同步。相机照片仅在你选择保存时写入系统相册。'),
+            ),
           ],
         ),
         const ExpansionTile(

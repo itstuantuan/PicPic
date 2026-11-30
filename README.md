@@ -1,16 +1,29 @@
-# PicPic
+# ViiTorCam
 
 Flutter 姿势引导相机。选择一个人偶，点击顶部提示查看三个动作步骤，拖动、双指缩放或旋转人偶。工具栏支持网格、镜像和透明度。使用实时取景拍照后，可把没有人偶的原始照片保存到系统相册。支持三秒倒计时。
 
-首次启动按设备系统地区选择登录方式。中国大陆（CN）使用 +86 手机号和短信验证码，其他地区使用 Google。登录成功后进入相机，重启恢复会话，顶部退出按钮可清除本机登录状态。
+首次启动按设备系统地区选择登录方式。中国大陆（CN）使用 +86 手机号和短信验证码，其他地区默认 Google。展开「其他登录方式」可切换短信、Google、邮箱密码、微信和本机号码一键登录。iOS 另有 Apple 和支付宝，Android 另有 Facebook。登录成功后进入相机，重启恢复会话，顶部退出按钮可清除本机登录状态。
 
 ## 账号与接口配置
 
-把 `env/development.json` 复制为 `env/development.local.json`。生产构建同样从 `env/production.json` 创建本地配置。填写账号服务分配给 PicPic 的 `API_PRODUCT`、对应平台的 `API_SECRET_KEY`，并设置 `API_PLATFORM` 为 `ios` 或 `android`。`ACCOUNT_BASE_URL` 指向账号服务，`API_BASE_URL` 填 PicPic 业务 API 地址。
+把 `env/development.json` 复制为 `env/development.local.json`。生产构建同样从 `env/production.json` 创建本地配置。填写账号服务分配给 ViiTorCam 的 `API_PRODUCT`、对应平台的 `API_SECRET_KEY`，并设置 `API_PLATFORM` 为 `ios` 或 `android`。`ACCOUNT_BASE_URL` 指向账号服务，`API_BASE_URL` 填 ViiTorCam 业务 API 地址。
 
-Google 登录需要 Web 类型的 `GOOGLE_SERVER_CLIENT_ID`。iOS 另需绑定 `com.poseguide.picpic` 的 `GOOGLE_IOS_CLIENT_ID`；Android 需在同一 Google OAuth 项目登记包名 `com.poseguide.picpic` 和实际构建签名的 SHA-1。后端应接受对应 Web Client ID 签发的 ID token。iOS 每次切换配置文件时，先用同一份配置生成回调 scheme。
+Google 登录需要 Web 类型的 `GOOGLE_SERVER_CLIENT_ID`。iOS 另需绑定 `com.poseguide.viitorcam` 的 `GOOGLE_IOS_CLIENT_ID`；Android 需在同一 Google OAuth 项目登记包名 `com.poseguide.viitorcam` 和实际构建签名的 SHA-1。后端应接受对应 Web Client ID 签发的 ID token。iOS 每次切换配置文件时，先用同一份配置生成回调 scheme。
 
     python3 scripts/configure_google_sign_in.py --config env/development.local.json
+
+所有渠道的账号接口都需要为 ViiTorCam 开通。开发、生产和不同平台分别使用对应的配置。第三方应用的服务端密钥仅配置在账号后台。
+
+| 登录方式 | ViiTorCam 配置或开通项 |
+| --- | --- |
+| 手机验证码、邮箱密码 | 账号平台开通短信发送、验证码登录、邮箱密码登录。邮箱密码入口供已有账号使用。 |
+| 本机号码一键登录 | 为 iOS 和 Android 分别申请融合认证方案，填写 `FUSION_SCHEME_CODE`、`TERMS_URL`、`PRIVACY_URL`。账号后台开通融合认证取 token 和校验接口。使用支持的 SIM 真机验证。 |
+| Apple（iOS） | 在 App ID 和签名描述文件启用 Sign in with Apple。账号服务应验证 Apple 签发的 identity token 及其 audience，再签发业务会话。 |
+| 微信 | 填写 `WECHAT_APP_ID`。iOS 填写 `WECHAT_UNIVERSAL_LINK` 并在对应域名部署 apple-app-site-association，为 App ID 开通 Associated Domains；Android 登记包名和发布签名。 |
+| 支付宝（iOS） | 填写 `ALIPAY_APP_ID`，开通用户授权并登记回调 scheme（zfb 加 App ID）。账号后台负责兑换授权码。 |
+| Facebook（Android） | 填写 `FACEBOOK_APP_ID`、`FACEBOOK_CLIENT_TOKEN`，在 Meta 后台登记 Android 包名和签名 Key Hash 并开通 Facebook Login。 |
+
+iOS 配置生成命令同时写入 Google、微信和支付宝的回调配置。切换打包环境时用目标 JSON 重新执行。
 
 在真机上运行：
 
@@ -26,9 +39,14 @@ Google 登录需要 Web 类型的 `GOOGLE_SERVER_CLIENT_ID`。iOS 另需绑定 `
 
 在项目根目录运行以下命令，使用当前开发团队的签名导出供已注册 iPhone 安装的 IPA。
 
-    flutter build ipa --release --export-options-plist=ios/ExportOptions-development.plist
+    flutter build ipa --release --dart-define-from-file=env/production.local.json --export-options-plist=ios/ExportOptions-development.plist
 
-产物位于 `build/ios/ipa/PicPic.ipa`。要从 VS Code 直接启动 Release 版，选中已连接的 iPhone，再运行「PicPic · 真机 Release」。
+产物位于 `build/ios/ipa/ViiTorCam.ipa`。要从 VS Code 直接启动 Release 版，选中已连接的 iPhone，再运行「ViiTorCam · 真机 Release」。
+
+## Gin 会员本地联调
+
+在同级 ViitorCamBackendGin 项目按其 README 分别启动模拟支付（8181）与业务服务（8180）。在本项目已有的 iOS 模拟器调试启动命令上追加 `--dart-define=GIN_SUBSCRIPTION_DEMO=true`。登录后点相机工具栏的「会员联调」，可以查看套餐、模拟购买、恢复和刷新会员状态。测试使用本机回环地址和独立的 local-alice 账号；此入口仅在显式启用的 debug 构建出现。
+
 # PicPic
 
 Flutter 姿势引导相机。选择一个人偶，点击顶部提示查看三个动作步骤，拖动、双指缩放或旋转人偶。工具栏支持网格、镜像和透明度。使用实时取景拍照后，可把没有人偶的原始照片保存到系统相册。支持三秒倒计时。
@@ -44,3 +62,13 @@ Flutter 姿势引导相机。选择一个人偶，点击顶部提示查看三个
 
     flutter analyze
     flutter test
+
+## 阶段五合并后的运行与配置
+
+登录后进入首页、姿势、创作和我的。个人设置中可以退出或发起注销。「我的收藏」在配置业务服务时按账号同步。拍摄计划、照片索引、最近使用、本机昵称、自定义姿势保存在按账号隔离的本机数据库。旧版匿名 picpic.sqlite 保留，归属未确认的数据不会自动绑定给首个登录用户。
+
+- App 端按上面的账号说明配置登录，将 API_BASE_URL 指向 Gin 业务服务。线上地址须为 HTTPS，iOS 模拟器开发允许 127.0.0.1 的 HTTP 地址。应用使用登录时取得的业务 token。
+- 本仓库的 Gin 后端在 server/gin，业务模式、身份验证及注销适配器的请求约定见该目录 README。账号服务尚需提供真实验 token 和注销协议。开发演示使用 mode=mock，测试用户和真实用户使用独立数据库。
+- 启用 AI Studio 时，App 的 PICPIC_AI_URL 指向 AI 服务的 HTTPS 地址，同时配置 API_BASE_URL。Python 服务的 VIITORCAM_GIN_ME_URL 指向可信 Gin 的 /me，使用相同用户身份。还需要服务端的 GEMINI_API_KEY、GEMINI_EDIT_MODEL、GEMINI_SCENE_MODEL。旧匿名 Supabase 生成记录保留在原身份下。账号删除适配器应在撤销 token 前调用 AI 服务的 DELETE /me/studio-data，清理该用户的生成记录和图片。
+- iOS 订阅仍是明确启用的调试入口。正式接入需要 StoreKit、实际商品、公司支付签名及回调契约。
+- 测试命令：flutter analyze、flutter test、python3 tool/integration/run_business.py、在 server/gin 中执行 go test -race ./...，在安装 server/requirements.txt 的 Python 环境中进入 server 执行 python -m unittest。

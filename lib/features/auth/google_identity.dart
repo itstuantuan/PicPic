@@ -66,7 +66,7 @@ class NativeGoogleIdentityProvider implements GoogleIdentityProvider {
     if (kIsWeb || !{'ios', 'android'}.contains(platform)) {
       throw const GoogleLoginException(
         'unsupported_platform',
-        'PicPic 的 Google 登录支持 iOS 和 Android，请在手机上测试',
+        'ViiTorCam 的 Google 登录支持 iOS 和 Android，请在手机上测试',
       );
     }
     if ((platform == 'ios' && defaultTargetPlatform != TargetPlatform.iOS) ||

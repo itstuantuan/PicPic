@@ -1,0 +1,10 @@
+{
+  "mode":"mock",
+  "listen":"127.0.0.1:8180",
+  "upstream":"http://127.0.0.1:8181",
+  "appId":"ViitorCam-local",
+  "database":"viitorcam.db",
+  "users":{"local-alice":1001,"local-bob":1002},
+  "combos":{"demo-month":1},
+  "mockSecret":"local-demo-only"
+}

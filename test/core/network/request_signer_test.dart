@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:picpic/core/network/api_client.dart';
+import 'package:viitor_cam/core/network/api_client.dart';
 
 void main() {
   final signer = RequestSigner(

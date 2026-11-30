@@ -13,7 +13,7 @@ abstract interface class SessionStore {
 
 class SecureSessionStore implements SessionStore {
   SecureSessionStore({required String namespace, FlutterSecureStorage? storage})
-    : _key = 'picpic.account.session.$namespace',
+    : _key = 'viitorcam.account.session.$namespace',
       _storage =
           storage ??
           const FlutterSecureStorage(

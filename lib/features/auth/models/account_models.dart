@@ -4,7 +4,7 @@ import '../../../core/network/api_client.dart';
 
 part 'account_models.g.dart';
 
-enum AccountOperation { sendCode, login, googleLogin }
+enum AccountOperation { sendCode, login, googleLogin, providerLogin }
 
 class AccountException implements Exception {
   const AccountException(this.status, this.operation);
