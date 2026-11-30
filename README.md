@@ -11,3 +11,11 @@ Flutter 姿势引导相机。选择一个人偶，点击顶部提示查看三个
 
     flutter analyze
     flutter test
+
+## iOS 真机 Release 包
+
+在项目根目录运行以下命令，使用当前开发团队的签名导出供已注册 iPhone 安装的 IPA。
+
+    flutter build ipa --release --export-options-plist=ios/ExportOptions-development.plist
+
+产物位于 `build/ios/ipa/PicPic.ipa`。要从 VS Code 直接启动 Release 版，选中已连接的 iPhone，再运行「PicPic · 真机 Release」。

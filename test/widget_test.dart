@@ -14,7 +14,17 @@ void main() {
     await tester.drag(guide(Pose.crouch), const Offset(40, 25));
     await tester.tap(find.byTooltip('选择姿势'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('侧身扶头'));
+    final stand = find.text('侧身扶头');
+    await tester.scrollUntilVisible(
+      stand.hitTestable(),
+      180,
+      scrollable: find.descendant(
+        of: find.byType(GridView),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(stand);
     await tester.pumpAndSettle();
     expect(find.text(Pose.stand.tip), findsOneWidget);
     expect(tester.getCenter(guide(Pose.stand)), viewCenter);
