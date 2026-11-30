@@ -5,3 +5,4 @@ WECHAT_CALLBACK_SCHEME = viitorcam-wechat-unconfigured
 WECHAT_ASSOCIATED_DOMAIN = applinks:unconfigured.invalid
 ALIPAY_CALLBACK_SCHEME = viitorcam-alipay-unconfigured
 #include? "GoogleSignIn.local.xcconfig"
+EXCLUDED_ARCHS[sdk=iphonesimulator*] = $(inherited) x86_64
