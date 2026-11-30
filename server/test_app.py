@@ -106,3 +106,17 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.client.get("/jobs").json(), [])
         self.uid = "owner1"
         self.assertEqual(len(self.client.get("/jobs").json()), 1)
+
+    def test_studio_validates_business_token_with_gin(self):
+        app.app.dependency_overrides.pop(app.owner)
+        factory = httpx.AsyncClient
+        def verify(req):
+            self.assertEqual(str(req.url), "https://gin.test/me")
+            if req.headers.get("authorization") == "Bearer ok":
+                return httpx.Response(200, json={"code": 0, "data": {"userId": 99}})
+            return httpx.Response(401)
+        with patch.dict(os.environ, {"VIITORCAM_GIN_ME_URL": "https://gin.test/me"}), patch.object(
+            app.httpx, "AsyncClient", lambda **kw: factory(transport=httpx.MockTransport(verify), **kw)
+        ):
+            self.assertEqual(self.client.get("/jobs", headers={"Authorization":"Bearer ok"}).status_code, 200)
+            self.assertEqual(self.client.get("/jobs", headers={"Authorization":"Bearer expired"}).status_code, 401)
