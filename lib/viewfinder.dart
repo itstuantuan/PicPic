@@ -11,7 +11,8 @@ import 'shoot_session.dart';
 import 'theme.dart';
 
 class Viewfinder extends StatefulWidget {
-  const Viewfinder({super.key, required this.demo});
+  const Viewfinder({super.key, required this.demo, this.onLogout});
+  final VoidCallback? onLogout;
   final bool demo;
   @override
   State<Viewfinder> createState() => _ViewfinderState();
@@ -339,6 +340,12 @@ class _ViewfinderState extends State<Viewfinder> {
           active: mirrored,
           onTap: () => setState(() => mirrored = !mirrored),
         ),
+        if (widget.onLogout != null)
+          _Tool(
+            icon: Icons.logout,
+            tooltip: '退出登录',
+            onTap: working ? null : widget.onLogout,
+          ),
         if (session?.controller != null &&
             session!.cameras.map((c) => c.lensDirection).toSet().length > 1)
           _Tool(

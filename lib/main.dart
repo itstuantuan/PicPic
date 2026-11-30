@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'features/auth/account_service.dart';
+import 'features/auth/auth_gate.dart';
 import 'theme.dart';
 import 'viewfinder.dart';
 
@@ -17,6 +19,9 @@ class PoseDemo extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     title: 'PicPic',
     theme: buildTheme(),
-    home: Viewfinder(demo: demo),
+    home: AuthGate(
+      service: account,
+      builder: (logout) => Viewfinder(demo: demo, onLogout: logout),
+    ),
   );
 }
