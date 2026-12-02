@@ -334,15 +334,33 @@ class AccountService {
       final response = await post(method.endpoint, fields);
       final user = response['data'];
       if (user is! Map<String, dynamic>) throw ApiDecodeException('登录响应缺少用户信息');
-      data = user;
+      // Apple 登录可只返回用户信息和业务 token，环境来自本次签名请求。
+      data = method == LoginMethod.apple
+          ? {
+              ...user,
+              'registered': user['registered'] ?? 0,
+              'nick': user['nick'] ?? '',
+              if (user['uid'] is int) 'uid': user['uid'].toString(),
+              'product': user['product'] ?? signer.product,
+              'platform': user['platform'] ?? signer.platform,
+            }
+          : user;
     }
+    AuthDebugLog.event('${method.label} 开始解析登录响应');
     final session = AccountSession.fromJson(data);
     if (session.product != signer.product ||
         session.platform != signer.platform) {
       throw ApiDecodeException('登录响应的产品或平台不匹配');
     }
     if (cancelToken?.isCancelled == true) throw cancelToken!.cancelError!;
-    await store.write(session);
+    AuthDebugLog.event('${method.label} 已解析登录响应，开始保存会话');
+    try {
+      await store.write(session);
+    } on PlatformException catch (error) {
+      AuthDebugLog.event('${method.label} 保存会话失败（${error.code}）');
+      throw StateError('无法保存登录状态（${error.code}）');
+    }
+    AuthDebugLog.event('${method.label} 会话已保存');
     return _session = session;
   });
 
@@ -412,14 +430,21 @@ class AccountService {
           data['status'] is int &&
           data['status'] != 0) {
         AuthDebugLog.status(path, data['status'] as int, operation);
-        throw AccountException(data['status'] as int, operation);
+        throw AccountException(
+          data['status'] as int,
+          operation,
+          data['msg'] is String ? data['msg'] as String : null,
+        );
       }
       rethrow;
     }
     final status = response['status'];
     if (status is! int) throw ApiDecodeException('账号接口响应缺少有效的 status');
     AuthDebugLog.status(path, status, operation);
-    if (status != 0) throw AccountException(status, operation);
+    if (status != 0) {
+      final msg = response['msg'];
+      throw AccountException(status, operation, msg is String ? msg : null);
+    }
     return response;
   }
 }

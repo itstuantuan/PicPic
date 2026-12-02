@@ -6,6 +6,7 @@ import 'additional_login.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 
 import '../../core/network/api_client.dart';
 import 'account_service.dart';
@@ -42,7 +43,11 @@ class _AuthGateState extends State<AuthGate> {
   Future<void> _logout() async {
     try {
       await widget.service.logout();
-      if (mounted) setState(() => session = Future.value(null));
+      if (mounted) {
+        setState(() {
+          session = Future.value(null);
+        });
+      }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -62,8 +67,9 @@ class _AuthGateState extends State<AuthGate> {
         return Scaffold(
           body: Center(
             child: TextButton(
-              onPressed: () =>
-                  setState(() => session = widget.service.restoreSession()),
+              onPressed: () => setState(() {
+                session = widget.service.restoreSession();
+              }),
               child: const Text('无法读取登录状态，点击重试'),
             ),
           ),
@@ -73,7 +79,9 @@ class _AuthGateState extends State<AuthGate> {
       return _LoginPage(
         service: widget.service,
         phoneRegion: phoneRegion,
-        onLogin: (value) => setState(() => session = Future.value(value)),
+        onLogin: (value) => setState(() {
+          session = Future.value(value);
+        }),
       );
     },
   );
@@ -195,6 +203,13 @@ class _LoginPageState extends State<_LoginPage> {
     } catch (error) {
       feedback = switch (error) {
         GoogleLoginException e => e.cancelled ? null : e.message,
+        SignInWithAppleAuthorizationException e =>
+          e.code == AuthorizationErrorCode.canceled
+              ? null
+              : 'Apple 授权未完成（${e.code.name}）',
+        SignInWithAppleNotSupportedException() => '当前设备不支持 Apple 登录',
+        SignInWithAppleException() => '未能获取 Apple 登录凭证',
+        ApiDecodeException e => e.message,
         AccountException e => e.message,
         DioException e => e.userMessage,
         StateError e => e.message,
@@ -325,6 +340,7 @@ class _LoginPageState extends State<_LoginPage> {
                                     method != LoginMethod.alipay ||
                                 defaultTargetPlatform == TargetPlatform.iOS) &&
                             (method != LoginMethod.facebook ||
+                                defaultTargetPlatform == TargetPlatform.iOS ||
                                 defaultTargetPlatform ==
                                     TargetPlatform.android))
                           TextButton(

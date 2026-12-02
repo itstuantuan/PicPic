@@ -93,6 +93,24 @@ void main() {
     );
   }
 
+  test('Apple 精简用户响应可以建立并恢复会话', () async {
+    final login = AccountService(
+      client: service.client,
+      store: store,
+      deviceUuidProvider: (_) async => 'device',
+      authenticateProvider: (_) async => {'identityToken': 'proof'},
+    );
+    adapter.response = {
+      'status': 0,
+      'data': {'uid': 123, 'token': 'test-token'},
+    };
+    await login.additionalLogin(LoginMethod.apple);
+    final restored = await login.restoreSession();
+    expect(restored?.uid, '123');
+    expect(restored?.token, 'test-token');
+    expect(restored?.product, 'rtvt');
+  });
+
   test('支持后端新增的 viitorcam 产品，签名头与请求体保持一致', () async {
     final dio = Dio()..httpClientAdapter = adapter;
     final viitorcam = AccountService(

@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'membership_api.dart';
+export 'apple_subscriptions.dart'
+    show appleSubscriptionsEnabled, AppleSubscriptionPage;
 import '../auth/account_service.dart';
 import '../../core/config/app_env.dart';
 

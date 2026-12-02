@@ -340,15 +340,17 @@ class _ViewfinderState extends State<Viewfinder> {
           active: mirrored,
           onTap: () => setState(() => mirrored = !mirrored),
         ),
-        if (enableGinMembership)
+        if (enableGinMembership || appleSubscriptionsEnabled)
           _Tool(
             icon: Icons.card_membership,
-            tooltip: '会员联调',
+            tooltip: appleSubscriptionsEnabled ? '会员订阅' : '会员联调',
             onTap: working
                 ? null
                 : () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
-                      builder: (_) => const MembershipPage(),
+                      builder: (_) => appleSubscriptionsEnabled
+                          ? const AppleSubscriptionPage()
+                          : const MembershipPage(),
                     ),
                   ),
           ),

@@ -1,6 +1,7 @@
 #include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"
 #include "Generated.xcconfig"
 GOOGLE_REVERSED_CLIENT_ID = com.poseguide.viitorcam.google-unconfigured
+FACEBOOK_CALLBACK_SCHEME = viitorcam-facebook-unconfigured
 WECHAT_CALLBACK_SCHEME = viitorcam-wechat-unconfigured
 WECHAT_ASSOCIATED_DOMAIN = applinks:unconfigured.invalid
 ALIPAY_CALLBACK_SCHEME = viitorcam-alipay-unconfigured

@@ -36,6 +36,14 @@ class BusinessApi {
     }
   }
 
+  Future<void> reportDiagnostics(List<Map<String, Object?>> records) async {
+    final response = await _dio.post(
+      '/diagnostics',
+      data: {'records': records},
+    );
+    if (response.data['code'] != 0) throw StateError('上报失败');
+  }
+
   Future<void> deleteAccount() async {
     await _dio.delete('/me/account');
   }

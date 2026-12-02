@@ -1,3 +1,5 @@
+import '../core/app_log.dart';
+
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -402,12 +404,19 @@ class ProfilePage extends ConsumerWidget {
           entry(Icons.collections_outlined, '我的照片', () => c.push('/photos')),
           entry(Icons.history, 'AI 生成历史', () => c.push('/ai/history')),
           entry(Icons.event_note, '拍摄计划', () => c.push('/plans')),
-          if (enableGinMembership)
+          if (Platform.isIOS || enableGinMembership)
             entry(
               Icons.card_membership,
-              '会员联调',
+              enableGinMembership && !appleSubscriptionsEnabled
+                  ? '会员联调'
+                  : '会员订阅',
               () => Navigator.of(c).push(
-                MaterialPageRoute<void>(builder: (_) => const MembershipPage()),
+                MaterialPageRoute<void>(
+                  builder: (_) =>
+                      enableGinMembership && !appleSubscriptionsEnabled
+                      ? const MembershipPage()
+                      : const AppleSubscriptionPage(),
+                ),
               ),
             ),
           entry(Icons.settings_outlined, '设置', () => c.push('/settings')),
@@ -452,6 +461,46 @@ class SettingsPage extends ConsumerWidget {
           if (value != null && c.mounted) {
             await ref.read(notebookProvider.notifier).rename(value);
           }
+        }),
+        entry(Icons.receipt_long_outlined, '本机诊断日志', () async {
+          late final Future<List<Map<String, Object?>>> rows = AppLog.recent();
+          await showDialog<void>(
+            context: c,
+            builder: (ctx) => AlertDialog(
+              title: const Text('最近 100 条诊断记录'),
+              content: SizedBox(
+                width: double.maxFinite,
+                child: FutureBuilder(
+                  future: rows,
+                  builder: (_, snapshot) {
+                    if (snapshot.hasError) return const Text('无法读取诊断记录');
+                    final items = snapshot.data;
+                    if (items == null) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    if (items.isEmpty) return const Text('暂无记录');
+                    return ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: items.length,
+                      itemBuilder: (_, i) {
+                        final row = items[i];
+                        return ListTile(
+                          title: Text('${row['name']} ${row['detail']}'),
+                          subtitle: Text('${row['time']} · ${row['level']}'),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('关闭'),
+                ),
+              ],
+            ),
+          );
         }),
         if (ref.watch(logoutProvider) != null)
           entry(Icons.logout, '退出登录', ref.read(logoutProvider)!),

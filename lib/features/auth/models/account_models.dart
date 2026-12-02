@@ -7,8 +7,9 @@ part 'account_models.g.dart';
 enum AccountOperation { sendCode, login, googleLogin, providerLogin }
 
 class AccountException implements Exception {
-  const AccountException(this.status, this.operation);
+  const AccountException(this.status, this.operation, [this.serverMessage]);
 
+  final String? serverMessage;
   final int status;
   final AccountOperation operation;
 
@@ -23,11 +24,23 @@ class AccountException implements Exception {
         3 when operation == AccountOperation.login => '验证码错误，请重新输入',
         4 when operation == AccountOperation.googleLogin =>
           'Google 登录凭证无效或已过期，请重新授权',
+        30 when operation == AccountOperation.googleLogin => _googleErrorDetail,
         16 when operation == AccountOperation.sendCode => '今日验证码发送次数已达上限',
         17 when operation == AccountOperation.sendCode => '该手机号暂时无法接收验证码',
         -1 => '服务暂时不可用，请稍后重试',
         _ => '请求失败（错误码：$status）',
       };
+
+  String get _googleErrorDetail {
+    final detail = serverMessage?.trim();
+    if (detail == null ||
+        detail.isEmpty ||
+        detail.length > 240 ||
+        RegExp(r'[A-Za-z0-9_=-]{48,}|[\r\n<>]').hasMatch(detail)) {
+      return '账号服务未能完成 Google 登录（错误码：30）';
+    }
+    return 'Google 登录失败（错误码：30）：$detail';
+  }
 
   @override
   String toString() => 'AccountException: $message';

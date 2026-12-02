@@ -1,3 +1,5 @@
+import '../core/app_log.dart';
+
 import 'dart:io';
 
 import 'package:camera/camera.dart';
@@ -108,7 +110,8 @@ class _ViewfinderState extends State<Viewfinder> {
       await SharePlus.instance.share(
         ShareParams(files: [XFile(path)], sharePositionOrigin: origin),
       );
-    } catch (_) {
+    } catch (e) {
+      AppLog.error('share_failed', e);
       notice('未能打开系统分享，请重试');
     } finally {
       if (mounted) setState(() => working = false);
@@ -136,6 +139,7 @@ class _ViewfinderState extends State<Viewfinder> {
       await guideKey.currentState?.suspend();
       if (!mounted || camera != session?.controller) return;
       final file = await camera?.takePicture();
+      if (file != null) AppLog.event('photo_captured');
       if (mounted) {
         setState(() {
           photo = file?.path;
@@ -144,7 +148,8 @@ class _ViewfinderState extends State<Viewfinder> {
           inGallery = false;
         });
       }
-    } catch (_) {
+    } catch (e) {
+      AppLog.error('capture_failed', e);
       notice('拍摄失败，请重试');
     } finally {
       if (mounted) {
@@ -165,8 +170,10 @@ class _ViewfinderState extends State<Viewfinder> {
         inGallery = true;
       }
       await widget.onSaved?.call(pose, photo!);
+      AppLog.event('photo_saved');
       if (mounted) setState(() => saved = true);
-    } catch (_) {
+    } catch (e) {
+      AppLog.error('save_failed', e);
       notice(inGallery ? '原片已存相册，更新拍摄记录失败，可重试' : '保存失败，请检查相册权限后重试');
     } finally {
       if (mounted) setState(() => working = false);

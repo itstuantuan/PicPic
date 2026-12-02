@@ -45,5 +45,25 @@ class MembershipApi {
     );
   }
 
+  Future<bool> verifyApple(
+    String product,
+    String proof,
+    String transactionId, {
+    required bool restore,
+  }) async {
+    final response = await _client.post(
+      restore ? '/restore' : '/purchase',
+      data: {
+        'productNo': product,
+        'payToken': proof,
+        'transactionId': transactionId,
+      },
+    );
+    final data = response.data['data'];
+    return response.data['code'] == 0 &&
+        data is Map &&
+        data['fulfilledTransactionId'] == transactionId;
+  }
+
   void close() => _client.close(force: true);
 }

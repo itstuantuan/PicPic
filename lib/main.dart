@@ -1,3 +1,5 @@
+import 'core/app_log.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -14,10 +16,12 @@ import 'features/studio_pages.dart';
 import 'features/custom_pose.dart';
 import 'features/camera.dart';
 import 'features/notebook.dart';
+import 'features/membership/apple_subscriptions.dart';
 import 'features/pages.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await AppLog.initialize();
   await Pose.load();
   runApp(
     MaterialApp(
@@ -50,8 +54,18 @@ class AccountWorkspace extends StatefulWidget {
 }
 
 class _AccountWorkspaceState extends State<AccountWorkspace> {
+  AppleSubscriptions? subscriptions;
   late final api = BusinessApi.forSession(widget.session.token);
   late final Future<Database> database = open();
+  @override
+  void initState() {
+    super.initState();
+    if (appleSubscriptionsEnabled) {
+      subscriptions = AppleSubscriptions(widget.session.token);
+    }
+    AppLog.attach(api);
+  }
+
   Future<Database> open() async {
     final key = base64Url.encode(utf8.encode(widget.session.uid));
     final db = await openNotebook(path: 'viitorcam-$key.sqlite');
@@ -70,13 +84,18 @@ class _AccountWorkspaceState extends State<AccountWorkspace> {
 
   @override
   void dispose() {
+    subscriptions?.dispose();
+    AppLog.attach(null);
     api?.close();
     database.then((db) => db.close(), onError: (_) {});
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<Database>(
+  Widget build(BuildContext context) =>
+      AppleSubscriptionScope(notifier: subscriptions, child: workspace());
+
+  Widget workspace() => FutureBuilder<Database>(
     future: database,
     builder: (context, s) {
       if (s.hasError) {
@@ -195,8 +214,24 @@ class _PicPicState extends State<PicPic> {
       GoRoute(path: '/settings', builder: (_, _) => const SettingsPage()),
     ],
   );
+  String? lastRoute;
+  void recordRoute() {
+    final route = router.state.fullPath;
+    if (route != null && route != lastRoute) {
+      lastRoute = route;
+      AppLog.event('screen_view', route);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    router.routerDelegate.addListener(recordRoute);
+  }
+
   @override
   void dispose() {
+    router.routerDelegate.removeListener(recordRoute);
     router.dispose();
     super.dispose();
   }

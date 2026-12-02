@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_facebook_auth/flutter_facebook_auth.dart';
 import 'package:fluwx/fluwx.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 
@@ -33,19 +34,41 @@ Future<Map<String, dynamic>> providerProof(LoginMethod method) async {
       final proof = await SignInWithApple.getAppleIDCredential(
         scopes: [AppleIDAuthorizationScopes.email],
       );
-      if (proof.identityToken == null || proof.userIdentifier == null) {
+      if ((proof.identityToken ?? '').isEmpty ||
+          (proof.userIdentifier ?? '').isEmpty) {
         throw StateError('Apple 未返回完整身份凭证');
       }
       return {
         'userId': proof.userIdentifier,
         'identityToken': proof.identityToken,
-        'authorizationCode': proof.authorizationCode,
-        if (proof.email != null) 'email': proof.email,
+        if ((proof.email ?? '').isNotEmpty) 'email': proof.email,
       };
     case LoginMethod.facebook:
       if (const String.fromEnvironment('FACEBOOK_APP_ID').isEmpty ||
           const String.fromEnvironment('FACEBOOK_CLIENT_TOKEN').isEmpty) {
         throw StateError('请先配置 Facebook App ID 和 Client Token');
+      }
+      if (Platform.isIOS) {
+        final random = Random.secure();
+        final nonce = base64UrlEncode(
+          List.generate(32, (_) => random.nextInt(256)),
+        ).replaceAll('=', '');
+        final login = await FacebookAuth.instance.login(
+          permissions: const ['public_profile', 'email'],
+          loginTracking: LoginTracking.limited,
+          nonce: nonce,
+        );
+        if (login.status == LoginStatus.cancelled) {
+          throw StateError('已取消 Facebook 登录');
+        }
+        final proof = login.accessToken;
+        if (login.status != LoginStatus.success ||
+            proof is! LimitedToken ||
+            proof.tokenString.isEmpty ||
+            proof.nonce != nonce) {
+          throw StateError('Facebook 未返回本次登录的有效身份凭证');
+        }
+        return {'authenticationToken': proof.tokenString, 'nonce': nonce};
       }
       final token = await const MethodChannel('viitorcam/facebook')
           .invokeMethod<String>('login');

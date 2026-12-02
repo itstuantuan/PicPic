@@ -8,7 +8,7 @@ import tempfile
 import time
 
 root = Path(__file__).resolve().parents[2]
-backend = root / "server/gin"
+backend = Path(os.environ.get("VIITORCAM_GIN_DIR", root.parent / "ViitorCamBackendGin")).resolve()
 with tempfile.TemporaryDirectory() as work:
     binary = Path(work) / "gin"
     subprocess.run(["go", "build", "-o", str(binary), "."], cwd=backend, check=True)

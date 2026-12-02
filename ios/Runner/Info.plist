@@ -23,9 +23,13 @@
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>CFBundleURLTypes</key>
-	<array><dict><key>CFBundleURLSchemes</key><array><string>$(GOOGLE_REVERSED_CLIENT_ID)</string><string>$(WECHAT_CALLBACK_SCHEME)</string><string>$(ALIPAY_CALLBACK_SCHEME)</string></array></dict></array>
+	<array><dict><key>CFBundleURLSchemes</key><array><string>$(GOOGLE_REVERSED_CLIENT_ID)</string><string>$(WECHAT_CALLBACK_SCHEME)</string><string>$(ALIPAY_CALLBACK_SCHEME)</string><string>$(FACEBOOK_CALLBACK_SCHEME)</string></array></dict></array>
+	<key>FacebookAppID</key><string>$(FACEBOOK_APP_ID)</string>
+	<key>FacebookClientToken</key><string>$(FACEBOOK_CLIENT_TOKEN)</string>
+	<key>FacebookDisplayName</key><string>ViiTorCam</string>
+	<key>FacebookAutoLogAppEventsEnabled</key><false/>
 	<key>AlipayAppId</key><string>$(ALIPAY_APP_ID)</string>
-	<key>LSApplicationQueriesSchemes</key><array><string>weixin</string><string>weixinULAPI</string><string>weixinURLParamsAPI</string><string>alipay</string><string>alipays</string><string>alipayauth</string></array>
+	<key>LSApplicationQueriesSchemes</key><array><string>weixin</string><string>weixinULAPI</string><string>weixinURLParamsAPI</string><string>alipay</string><string>alipays</string><string>alipayauth</string><string>fbapi</string><string>fbauth2</string><string>fb-messenger-share-api</string></array>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
