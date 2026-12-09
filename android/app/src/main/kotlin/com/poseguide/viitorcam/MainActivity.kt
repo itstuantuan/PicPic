@@ -16,6 +16,28 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "viitorcam/settings")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "cameraPermissionStatus") {
+                    val camera = android.Manifest.permission.CAMERA
+                    val prefs = getSharedPreferences("media_permissions", MODE_PRIVATE)
+                    val granted = checkSelfPermission(camera) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    val denied = prefs.getBoolean("camera_requested", false) || shouldShowRequestPermissionRationale(camera)
+                    if (!granted && !denied && call.argument<Boolean>("request") == true) {
+                        prefs.edit().putBoolean("camera_requested", true).apply()
+                    }
+                    result.success(if (granted) "granted" else if (denied) "denied" else "undetermined")
+                } else if (call.method == "openAppSettings") {
+                    val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.fromParts("package", packageName, null))
+                    try {
+                        startActivity(intent)
+                        result.success(true)
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        result.success(false)
+                    }
+                } else result.notImplemented()
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "viitorcam/facebook")
             .setMethodCallHandler { call, result ->
                 when {

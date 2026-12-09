@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart';
 
 import 'additional_login.dart';
@@ -15,6 +16,9 @@ import 'session_store.dart';
 export 'models/account_models.dart';
 export 'session_store.dart';
 export 'google_identity.dart';
+
+const loginTermsUrl = 'https://cam.viitor.com/terms/';
+const loginPrivacyUrl = 'https://cam.viitor.com/privacy/';
 
 final account = AccountService(
   client: ApiClient(
@@ -279,8 +283,8 @@ class AccountService {
     if (method == LoginMethod.fusion) {
       if (!fusionConsent) throw StateError('需要同意一键登录服务协议');
       const scheme = String.fromEnvironment('FUSION_SCHEME_CODE');
-      const terms = String.fromEnvironment('TERMS_URL');
-      const privacy = String.fromEnvironment('PRIVACY_URL');
+      const terms = loginTermsUrl;
+      const privacy = loginPrivacyUrl;
       if ([scheme, terms, privacy].any((v) => v.isEmpty)) {
         throw StateError('请先配置一键登录方案和协议地址');
       }
@@ -364,7 +368,7 @@ class AccountService {
     return _session = session;
   });
 
-  /// 启动时调用。恢复本地状态；服务器鉴权接口尚未提供。
+  /// 从安全存储读取凭证，供登录入口校验。
   Future<AccountSession?> restoreSession() => _withSessionLock(() async {
     final restored = await store.read();
     if (restored != null &&
@@ -378,9 +382,91 @@ class AccountService {
     return _session;
   });
 
+  String? businessToken;
+  Duration? businessLifetime;
+
+  Future<AccountSession?> verifySession(AccountSession restored) =>
+      _withSessionLock(() async {
+        businessToken = null;
+        businessLifetime = null;
+        final business = AppEnv.apiBaseUrl.isNotEmpty;
+        final url = Uri.parse(
+          business ? AppEnv.apiBaseUrl : client.dio.options.baseUrl,
+        );
+        if (url.scheme != 'https' &&
+            !(kDebugMode && url.scheme == 'http' && url.host == '127.0.0.1')) {
+          throw StateError('请配置可信的 HTTPS 服务地址');
+        }
+        final dio = business
+            ? Dio(
+                BaseOptions(
+                  baseUrl: url.toString(),
+                  followRedirects: false,
+                  connectTimeout: const Duration(seconds: 5),
+                  receiveTimeout: const Duration(seconds: 10),
+                  validateStatus: (_) => true,
+                ),
+              )
+            : client.dio;
+        try {
+          final uuid = await _deviceUuid();
+          final reply = await dio.post<dynamic>(
+            business ? '/auth/session' : '/account/check_token',
+            options: Options(
+              validateStatus: (_) => true,
+              followRedirects: false,
+            ),
+            data: {
+              'uid': restored.uid,
+              'token': restored.token,
+              'platform': restored.platform,
+              'product': restored.product,
+              'uuid': ?uuid,
+            },
+          );
+          final body = reply.data is String
+              ? jsonDecode(reply.data as String)
+              : reply.data;
+          if (body is! Map) throw StateError('账号验证响应异常');
+          if (business
+              ? reply.statusCode == 401 && body['code'] == 401
+              : reply.statusCode == 200 && body['status'] == 4) {
+            await store.clear();
+            return _session = null;
+          }
+          final data = body['data'];
+          if (reply.statusCode != 200 ||
+              data is! Map ||
+              body[business ? 'code' : 'status'] != 0) {
+            throw StateError('账号验证失败，请重试');
+          }
+          if (business) {
+            final token = data['token'];
+            final seconds = data['expiresIn'];
+            if (token is! String ||
+                token.isEmpty ||
+                seconds is! int ||
+                seconds <= 0) {
+              throw StateError('业务会话响应异常');
+            }
+            businessToken = token;
+            businessLifetime = Duration(seconds: seconds);
+          } else if (data['uid'].toString() != restored.uid ||
+              data['product'] != restored.product ||
+              data['platform'] != restored.platform) {
+            throw StateError('账号验证响应不一致');
+          }
+          return _session = restored;
+        } finally {
+          if (business) dio.close(force: true);
+        }
+      });
+
   /// 清除本地凭证。没有服务端账号注销接口。
   Future<void> logout() => _withSessionLock(() async {
     await store.clear();
+    businessToken = null;
+    businessLifetime = null;
     _session = null;
   });
 

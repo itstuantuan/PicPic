@@ -1,10 +1,16 @@
 import 'core/app_log.dart';
+import 'core/client_analytics.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'dart:convert';
+
+import 'home_tab_bar.dart';
+import 'features/welcome_notice.dart';
+import 'shoot_session.dart';
 
 import 'package:sqflite/sqflite.dart';
 
@@ -12,6 +18,7 @@ import 'features/auth/auth_gate.dart';
 import 'features/auth/account_service.dart';
 import 'features/business_api.dart';
 import 'features/catalog.dart';
+import 'features/onboarding.dart';
 import 'features/studio_pages.dart';
 import 'features/custom_pose.dart';
 import 'features/camera.dart';
@@ -19,23 +26,54 @@ import 'features/notebook.dart';
 import 'features/membership/apple_subscriptions.dart';
 import 'features/pages.dart';
 
+Widget statusBarForTheme(BuildContext context, Widget? child) =>
+    AnnotatedRegion<SystemUiOverlayStyle>(
+      value: Theme.of(context).brightness == Brightness.dark
+          ? SystemUiOverlayStyle.light
+          : SystemUiOverlayStyle.dark,
+      child: child!,
+    );
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await AppLog.initialize();
+  configureIOSCamera();
   await Pose.load();
+  bool showIntro = true;
+  try {
+    showIntro = await onboardingStorage.read(key: profileKey) == null;
+  } on Exception {
+    // Allow launch when device storage is temporarily unavailable.
+  }
   runApp(
     MaterialApp(
       debugShowCheckedModeBanner: false,
-      home: AuthGate(
-        service: account,
-        builder: (logout) {
-          final session = account.session!;
-          return AccountWorkspace(
-            key: ValueKey(session.uid),
-            session: session,
-            logout: logout,
-          );
-        },
+      builder: statusBarForTheme,
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: ink),
+        scaffoldBackgroundColor: paper,
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: blush,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide.none,
+          ),
+        ),
+      ),
+      home: WelcomeNoticeGate(
+        onReady: AppLog.initialize,
+        child: AuthGate(
+          service: account,
+          showOnboarding: showIntro,
+          builder: (logout) {
+            final session = account.session!;
+            return AccountWorkspace(
+              key: ValueKey(session.uid),
+              session: session,
+              logout: logout,
+            );
+          },
+        ),
       ),
     ),
   );
@@ -55,14 +93,15 @@ class AccountWorkspace extends StatefulWidget {
 
 class _AccountWorkspaceState extends State<AccountWorkspace> {
   AppleSubscriptions? subscriptions;
-  late final api = BusinessApi.forSession(widget.session.token);
+  late final api = BusinessApi.forSession(account.businessToken ?? '');
   late final Future<Database> database = open();
   @override
   void initState() {
     super.initState();
     if (appleSubscriptionsEnabled) {
-      subscriptions = AppleSubscriptions(widget.session.token);
+      subscriptions = AppleSubscriptions(account.businessToken ?? '');
     }
+    ClientAnalytics.userId = widget.session.uid;
     AppLog.attach(api);
   }
 
@@ -85,6 +124,7 @@ class _AccountWorkspaceState extends State<AccountWorkspace> {
   @override
   void dispose() {
     subscriptions?.dispose();
+    ClientAnalytics.userId = null;
     AppLog.attach(null);
     api?.close();
     database.then((db) => db.close(), onError: (_) {});
@@ -127,40 +167,48 @@ class PicPic extends StatefulWidget {
 }
 
 class _PicPicState extends State<PicPic> {
+  ShootSession? _pendingCamera;
+  bool _openingCamera = false;
+
+  ShootSession _takeCamera() {
+    final session = _pendingCamera ?? ShootSession();
+    _pendingCamera = null;
+    return session;
+  }
+
+  Future<void> _openCamera(BuildContext context) async {
+    if (_openingCamera) return;
+    _openingCamera = true;
+    try {
+      if (!widget.demo) _pendingCamera = ShootSession();
+      await context.push('/camera/${Pose.formal.first.id}');
+    } finally {
+      _pendingCamera?.dispose();
+      _pendingCamera = null;
+      _openingCamera = false;
+    }
+  }
+
   late final router = GoRouter(
     routes: [
       StatefulShellRoute.indexedStack(
-        builder: (context, state, shell) => Scaffold(
-          body: shell,
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: shell.currentIndex,
-            onDestinationSelected: (i) =>
-                shell.goBranch(i, initialLocation: i == shell.currentIndex),
-            destinations: const [
-              NavigationDestination(
-                icon: Icon(Icons.home_outlined),
-                label: '首页',
+        builder: (context, state, shell) =>
+            AnnotatedRegion<SystemUiOverlayStyle>(
+              value: SystemUiOverlayStyle.dark,
+              child: Scaffold(
+                body: shell,
+                extendBody: true,
+                bottomNavigationBar: HomeTabBar(
+                  profileSelected: shell.currentIndex == 1,
+                  onCamera: () => _openCamera(context),
+                  onPoses: () => shell.goBranch(0),
+                  onProfile: () => shell.goBranch(1),
+                ),
               ),
-              NavigationDestination(
-                icon: Icon(Icons.grid_view_outlined),
-                label: '姿势',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.auto_awesome_outlined),
-                label: '创作',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.person_outline),
-                label: '我的',
-              ),
-            ],
-          ),
-        ),
+            ),
         branches: [
           for (final (path, page) in <(String, Widget)>[
             ('/', const HomePage()),
-            ('/poses', const LibraryPage()),
-            ('/create', const CreatePage()),
             ('/me', const ProfilePage()),
           ])
             StatefulShellBranch(
@@ -169,11 +217,18 @@ class _PicPicState extends State<PicPic> {
         ],
       ),
       GoRoute(
+        path: '/my-photo-plan',
+        builder: (_, _) => const SavedPhotoPlanPage(),
+      ),
+      GoRoute(
+        path: '/profile-tools',
+        builder: (_, _) => const ProfileToolsPage(),
+      ),
+      GoRoute(path: '/create', builder: (_, _) => const CreatePage()),
+      GoRoute(
         path: '/browse',
-        builder: (_, s) => LibraryPage(
-          initial: s.uri.queryParameters['filter'] ?? '全部',
-          standalone: true,
-        ),
+        builder: (_, s) =>
+            BrowsePage(initial: s.uri.queryParameters['filter'] ?? '全部'),
       ),
       GoRoute(
         path: '/pose/:id',
@@ -184,6 +239,7 @@ class _PicPicState extends State<PicPic> {
         builder: (_, s) => ShootPage(
           pose: Pose.find(s.pathParameters['id']!)!,
           demo: widget.demo,
+          acquireCamera: _takeCamera,
           plan: int.tryParse(s.uri.queryParameters['plan'] ?? ''),
         ),
       ),
@@ -211,7 +267,6 @@ class _PicPicState extends State<PicPic> {
       ),
       GoRoute(path: '/custom', builder: (_, _) => const CustomPosePage()),
       GoRoute(path: '/photos', builder: (_, _) => const PhotoPage()),
-      GoRoute(path: '/settings', builder: (_, _) => const SettingsPage()),
     ],
   );
   String? lastRoute;
@@ -231,6 +286,8 @@ class _PicPicState extends State<PicPic> {
 
   @override
   void dispose() {
+    _pendingCamera?.dispose();
+    _pendingCamera = null;
     router.routerDelegate.removeListener(recordRoute);
     router.dispose();
     super.dispose();
@@ -238,7 +295,8 @@ class _PicPicState extends State<PicPic> {
 
   @override
   Widget build(BuildContext context) => MaterialApp.router(
-    title: 'ViiTorCam',
+    title: 'ViiTor Cam',
+    builder: statusBarForTheme,
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       colorScheme: const ColorScheme.dark(
@@ -264,10 +322,12 @@ class ShootPage extends ConsumerStatefulWidget {
     required this.pose,
     required this.demo,
     this.plan,
+    this.acquireCamera,
   });
   final Pose pose;
   final bool demo;
   final int? plan;
+  final ShootSession Function()? acquireCamera;
   @override
   ConsumerState<ShootPage> createState() => _ShootPageState();
 }
@@ -284,6 +344,7 @@ class _ShootPageState extends ConsumerState<ShootPage> {
   @override
   Widget build(BuildContext context) => Viewfinder(
     demo: widget.demo,
+    acquireCamera: widget.acquireCamera,
     initial: widget.pose,
     onUse: (p) => ref.read(notebookProvider.notifier).use(p.id),
     onSaved: (p, path) =>

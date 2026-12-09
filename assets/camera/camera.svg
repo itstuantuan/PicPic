@@ -1,0 +1,7 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="camera">
+<path id="Vector" d="M6 6H18C19.6569 6 21 7.34315 21 9V17C21 18.6569 19.6569 20 18 20H6C4.34315 20 3 18.6569 3 17V9C3 7.34315 4.34315 6 6 6Z" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" stroke="#FDF6EF"/>
+<path id="Vector_2" d="M8 6L10 4H14L16 6" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" stroke="#FDF6EF"/>
+<path id="Vector_3" d="M8 12C8.2458 11.3156 8.67351 10.7112 9.23714 10.2517C9.80078 9.79221 10.479 9.49507 11.1989 9.39223C11.9188 9.28939 12.6531 9.38474 13.3228 9.66802C13.9926 9.95131 14.5724 10.4118 15 11L16 12M13 12H16V9M16 14C15.7542 14.6844 15.3265 15.2888 14.7629 15.7483C14.1992 16.2078 13.521 16.5049 12.8011 16.6078C12.0812 16.7106 11.3469 16.6153 10.6772 16.332C10.0074 16.0487 9.42759 15.5882 9 15L8 14M11 14H8V17" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" stroke="#FDF6EF"/>
+</g>
+</svg>

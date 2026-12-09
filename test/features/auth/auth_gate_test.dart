@@ -26,6 +26,10 @@ class _Account extends Fake implements AccountService {
   );
 
   @override
+  Duration? get businessLifetime => null;
+  @override
+  Future<AccountSession?> verifySession(AccountSession value) async => value;
+  @override
   Future<AccountSession?> restoreSession() async => null;
   @override
   Future<void> preparePhoneLoginConnection() async {}
@@ -33,8 +37,116 @@ class _Account extends Fake implements AccountService {
   int resendSeconds(String phone) => 0;
 }
 
+class _SmsAccount extends _Account {
+  int remaining = 0;
+  @override
+  int resendSeconds(String phone) => remaining;
+  @override
+  Future<void> sendPhoneVerify({
+    required String phone,
+    String ip = '',
+    String utmSource = '',
+    String? lang,
+    CancelToken? cancelToken,
+  }) async {
+    expect(phone, '86-13800000000');
+    remaining = 60;
+  }
+
+  @override
+  Future<AccountSession> phoneVerifyLogin({
+    required String phone,
+    required String code,
+    String ip = '',
+    String? uuid,
+    CancelToken? cancelToken,
+  }) async {
+    expect(code, '444444');
+    throw const AccountException(3, AccountOperation.login);
+  }
+}
+
 void main() {
-  testWidgets('iOS 展示 Facebook，Apple 登录成功后进入主页', (tester) async {
+  testWidgets('手机号与验证码格式、出错提示及独立倒计时', (t) async {
+    t.platformDispatcher.localeTestValue = const Locale('zh', 'CN');
+    addTearDown(t.platformDispatcher.clearLocaleTestValue);
+    await t.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    final service = _SmsAccount();
+    await t.pumpWidget(
+      MaterialApp(
+        home: OnboardingLoginFlow(
+          previewPlan: true,
+          service: service,
+          onLogin: (_) {},
+        ),
+      ),
+    );
+    await t.tap(find.byTooltip('保存方案并登录'));
+    await t.pumpAndSettle();
+    final phone = find.byType(TextField).first,
+        code = find.byType(TextField).last;
+    await t.enterText(phone, '119292992929');
+    await t.pump();
+    expect(find.text('请输入有效的手机号'), findsOneWidget);
+    await t.enterText(phone, '13800000000');
+    await t.pump();
+    expect(find.text('138 0000 0000'), findsOneWidget);
+    await t.enterText(code, '03801');
+    await t.pump();
+    expect(find.text('03801'), findsOneWidget);
+    await t.tap(find.text('获取验证码'));
+    await t.pump();
+    expect(find.text('60 秒后重试'), findsOneWidget);
+    expect(find.text('《用户协议》'), findsOneWidget);
+    expect(find.text('《隐私政策》'), findsOneWidget);
+    await t.tap(find.text('我已阅读并同意'));
+    await t.enterText(code, '444444');
+    await t.tap(find.text('使用手机号登录'));
+    await t.pump();
+    expect(find.text('验证码有误，请重试'), findsOneWidget);
+    expect(find.text('444444'), findsOneWidget);
+    service.remaining = 39;
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('39 秒后重试'), findsOneWidget);
+    service.remaining = 0;
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('获取验证码'), findsOneWidget);
+    expect(find.text('验证码有误，请重试'), findsOneWidget);
+  });
+  testWidgets('方案页进入登录页并可返回，保留旅行方案', (tester) async {
+    tester.platformDispatcher.localeTestValue = const Locale('zh', 'CN');
+    addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OnboardingLoginFlow(
+          service: _Account(),
+          previewPlan: true,
+          onLogin: (_) {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('自然随性的旅行写真'), findsOneWidget);
+    await tester.tap(find.byTooltip('保存方案并登录'));
+    await tester.pumpAndSettle();
+    expect(find.text('输入手机号'), findsOneWidget);
+    expect(find.text('获取验证码'), findsOneWidget);
+    expect(find.text('请输入验证码'), findsOneWidget);
+    expect(find.text('本机号码一键登录'), findsNothing);
+    await tester.tap(find.text('使用手机号登录'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    expect(find.text('自然随性的旅行写真'), findsOneWidget);
+  });
+
+  testWidgets('海外入口通过 Apple 登录后进入主页', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     try {
       await tester.pumpWidget(
@@ -43,10 +155,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('其他登录方式'));
+      expect(find.text('其他登录方式'), findsNothing);
+      await tester.tap(find.text('通过 Apple 继续'));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(TextButton, 'Facebook'), findsOneWidget);
-      await tester.tap(find.widgetWithText(TextButton, 'Apple'));
+      expect(find.text('主页'), findsNothing);
+      await tester.tap(find.text('同意并继续'));
       await tester.pumpAndSettle();
       expect(find.text('主页'), findsOneWidget);
     } finally {
@@ -78,6 +191,9 @@ void main() {
         find.text('Sign in with Google'),
         cn ? findsNothing : findsOneWidget,
       );
+      expect(find.text('本机号码一键登录'), findsNothing);
+      expect(find.text('使用手机号登录'), cn ? findsOneWidget : findsNothing);
+      expect(find.text('通过 Apple 继续'), findsOneWidget);
       expect(find.text('已登录'), findsNothing);
     });
   }

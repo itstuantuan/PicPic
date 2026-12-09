@@ -8,6 +8,8 @@ Flutter 姿势引导相机。选择一个人偶，点击顶部提示查看三个
 
 把 `env/development.json` 复制为 `env/development.local.json`。生产构建同样从 `env/production.json` 创建本地配置。填写账号服务分配给 ViiTorCam 的 `API_PRODUCT`、对应平台的 `API_SECRET_KEY`，并设置 `API_PLATFORM` 为 `ios` 或 `android`。`ACCOUNT_BASE_URL` 指向账号服务，`API_BASE_URL` 填 ViiTorCam 业务 API 地址。
 
+移动端埋点使用本地构建配置中的 `CLIENT_LOG_SIGNATURE_KEY`，留空时关闭网关上报。iOS 使用 `viitorcam.ios.client.log`，Android 使用 `viitorcam.android.client.log`。两端向 `https://httpagent.viitor.info/log` 发送签名请求。开发配置的事件标记为 `env=test`，生产配置标记为 `env=prod`。首次启动发送 `user_first_open`，每次冷启动发送 `session_start`，前后台切换发送 `app_state`。
+
 Google 登录需要 Web 类型的 `GOOGLE_SERVER_CLIENT_ID`。iOS 另需绑定 `com.poseguide.viitorcam` 的 `GOOGLE_IOS_CLIENT_ID`；Android 需在同一 Google OAuth 项目登记包名 `com.poseguide.viitorcam` 和实际构建签名的 SHA-1。后端应接受对应 Web Client ID 签发的 ID token。iOS 每次切换配置文件时，先用同一份配置生成回调 scheme。
 
     python3 scripts/configure_google_sign_in.py --config env/development.local.json
@@ -68,7 +70,7 @@ Flutter 姿势引导相机。选择一个人偶，点击顶部提示查看三个
 登录后进入首页、姿势、创作和我的。个人设置中可以退出或发起注销。「我的收藏」在配置业务服务时按账号同步。拍摄计划、照片索引、最近使用、本机昵称、自定义姿势保存在按账号隔离的本机数据库。旧版匿名 picpic.sqlite 保留，归属未确认的数据不会自动绑定给首个登录用户。
 
 - App 端按上面的账号说明配置登录，将 API_BASE_URL 指向 Gin 业务服务。线上地址须为 HTTPS，iOS 模拟器开发允许 127.0.0.1 的 HTTP 地址。应用使用登录时取得的业务 token。
-- Gin 后端独立维护在同级目录 ../ViitorCamBackendGin，业务模式、身份验证及注销适配器的请求约定见该目录 README。账号服务尚需提供真实验 token 和注销协议。开发演示使用 mode=mock，测试用户和真实用户使用独立数据库。
+- Gin 后端独立维护在同级目录 ../ViitorCamBackendGin，生产环境将 API_BASE_URL 指向 Gin 的 HTTPS 地址，Gin 的 accountProduct 与 Flutter 的 API_PRODUCT 相同。冷启动和登录成功后，App 通过 POST /auth/session 换取一小时业务凭证。账号服务明确返回 token 失效时回到登录页，临时故障可重试。开发演示使用 mode=mock，测试用户和真实用户使用独立数据库。
 - 启用 AI Studio 时，App 的 PICPIC_AI_URL 指向 AI 服务的 HTTPS 地址，同时配置 API_BASE_URL。Python 服务的 VIITORCAM_GIN_ME_URL 指向可信 Gin 的 /me，使用相同用户身份。还需要服务端的 GEMINI_API_KEY、GEMINI_EDIT_MODEL、GEMINI_SCENE_MODEL。旧匿名 Supabase 生成记录保留在原身份下。账号删除适配器应在撤销 token 前调用 AI 服务的 DELETE /me/studio-data，清理该用户的生成记录和图片。
 - iOS 支持独立开启 StoreKit 订阅入口，配置见下方「Flutter 端 Apple 订阅」。真实交易仍需已配置的商品和可验单、交付权益的业务后端。
 - 测试命令：flutter analyze、flutter test、python3 tool/integration/run_business.py、在 ../ViitorCamBackendGin 中执行 go test -race ./...，在安装 ../ViitorCamBackendGin/studio/requirements.txt 的 Python 环境中进入 ../ViitorCamBackendGin/studio 执行 python -m unittest。
@@ -79,4 +81,4 @@ Flutter 姿势引导相机。选择一个人偶，点击顶部提示查看三个
 
 iOS 默认显示「我的 → 会员订阅」，尚未开启购买时页面提示「订阅尚未开放」。要启用购买，请在构建中传入 `--dart-define=APPLE_SUBSCRIPTIONS=true` 和指向业务服务的 HTTPS `--dart-define=API_BASE_URL=...`，登录后从「我的 → 会员订阅」进入。Gin 的 `GET /plans` 应返回本应用的订阅商品编号 productNo 和 App Store Connect 商品 ID productId。页面使用 StoreKit 查询到的商品和本地价格。
 
-购买与恢复分别向业务服务的 `POST /purchase` 和 `POST /restore` 提交 productNo、transactionId 和插件的 serverVerificationData（payToken）。沙盒联调前请与计费团队确认接收的凭证格式。业务服务需核实交易、商品及账号归属，并在权益已交付后以 code=0 和 data.fulfilledTransactionId 回传同一交易号。此字段是 App 与 Gin 的接口约定。仅返回 subscriptionId 时，App 会保留待确认交易，可以刷新重试。服务端须按已验证的交易号幂等处理重试。本地模拟接口仍使用 GIN_SUBSCRIPTION_DEMO。
+付款前，App 通过 `GET /me/purchase-account` 获取当前用户的 StoreKit 账号标识。购买与恢复分别调用 `POST /purchase` 和 `POST /restore`，payToken 使用本次 Apple 交易号。App 自动通过 `POST /purchase/status` 确认进度，收到匹配的 fulfilledTransactionId 或 expiredTransactionId 后结束该笔交易，并重新读取会员状态。重新登录时会自动检查苹果的未完成交易；历史无账号标识的交易只查已有归属。本地模拟接口仍使用 GIN_SUBSCRIPTION_DEMO。

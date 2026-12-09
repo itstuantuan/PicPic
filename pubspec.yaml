@@ -28,8 +28,11 @@ environment:
 # the latest version available on pub.dev. To see which dependencies have newer
 # versions available, run `flutter pub outdated`.
 dependencies:
+  camera_avfoundation: ^0.11.1
+  camera_platform_interface: ^2.15.1
   memo_auth:
     path: packages/memo_auth
+  url_launcher: ^6.3.3
   android_id: ^0.6.0
   crypto: ^3.0.6
   device_info_plus: ^13.3.0
@@ -55,12 +58,16 @@ dependencies:
   path_provider: ^2.1.6
   share_plus: ^13.3.1
   mediapipe_vision: ^0.4.1
+  image: ^4.5.4
   image_picker: ^1.2.4
   supabase_flutter: ^2.18.3
   http: ^1.6.0
   uuid: ^4.6.0
   flutter_facebook_auth: ^7.3.3
   in_app_purchase: ^3.3.1
+  in_app_purchase_storekit: ^0.4.17
+  package_info_plus: ^10.2.2
+  shared_preferences: ^2.5.6
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -71,7 +78,6 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   sqflite_common_ffi: ^2.4.7
-  camera_platform_interface: ^2.15.1
   flutter_lints: ^6.0.0
 
 # For information on the generic Dart part of this file, see the
@@ -84,11 +90,18 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+  shaders:
+    - shaders/photo_lut.frag
+    - shaders/photo_recipe.frag
   assets:
     - assets/
     - assets/poses/
+    - assets/formal_poses/
     - assets/studies/
     - assets/mediapipe/
+    - assets/filters/
+    - assets/camera/
+    - assets/onboarding/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

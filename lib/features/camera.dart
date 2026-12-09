@@ -3,34 +3,68 @@ import '../core/app_log.dart';
 import 'dart:io';
 
 import 'package:camera/camera.dart';
+import 'package:camera_platform_interface/camera_platform_interface.dart'
+    show CameraPlatform, ImageFileFormat;
 import 'package:gal/gal.dart';
 import 'package:flutter/material.dart';
-
-import 'package:share_plus/share_plus.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:uuid/uuid.dart';
 
 import '../shoot_session.dart';
 import 'catalog.dart';
+import 'media_permissions.dart';
+import 'camera_controls.dart';
+import 'filter_viewfinder.dart';
 import 'live_guide.dart';
+import 'photo_filters.dart';
 
 class Viewfinder extends StatefulWidget {
   const Viewfinder({
     super.key,
     required this.demo,
-    this.initial = Pose.crouch,
+    this.initial,
+    this.acquireCamera,
+    this.showFilterControls = false,
     this.onUse,
     this.onSaved,
   });
-  final Pose initial;
+  final Pose? initial;
+  final ShootSession Function()? acquireCamera;
   final ValueChanged<Pose>? onUse;
   final Future<void> Function(Pose, String)? onSaved;
   final bool demo;
+  final bool showFilterControls;
   @override
   State<Viewfinder> createState() => _ViewfinderState();
 }
 
+enum _PhotoRatio {
+  twoByThree('2:3', 3 / 2),
+  threeByFour('3:4', 4 / 3),
+  square('1:1', 1),
+  nineBySixteen('9:16', 16 / 9);
+
+  const _PhotoRatio(this.label, this.crop);
+  final String label;
+  final double crop;
+
+  _PhotoRatio get next => values[(index + 1) % values.length];
+}
+
+enum _CameraPanel { none, poses, allPoses, adjustment, filters }
+
 class _ViewfinderState extends State<Viewfinder> {
-  late Pose pose = widget.initial;
+  late Pose pose = widget.initial ?? Pose.formal.first;
   bool preview = false;
+  final allPoseScroll = ScrollController();
+  _CameraPanel panel = _CameraPanel.none;
+  bool poseLocked = false;
+  double zoom = 1;
+  static const demoScene = 'assets/camera/scene.png';
+  var ratio = _PhotoRatio.twoByThree;
+  double? get cropRatio => ratio.crop;
+  static const showActionMatching = false;
   static const centered = Offset(.5, .5);
   Offset position = centered;
   double scale = 1;
@@ -40,8 +74,17 @@ class _ViewfinderState extends State<Viewfinder> {
   GlobalKey<LiveGuideState> guideKey = GlobalKey<LiveGuideState>();
   CameraController? guideCamera;
   String? photo;
-  bool working = false, mirrored = false, saved = false, grid = false;
-  double opacity = .56, angle = 0, startAngle = 0;
+  bool viewfinderFilterEnabled = false;
+  PhotoFilter viewfinderFilter = PhotoFilter.original;
+  late final Future<List<PhotoFilter>> filterCatalog = rootBundle
+      .loadString('assets/filters/catalog.json')
+      .then(PhotoFilter.parseCatalog);
+
+  PhotoFilter get captureFilter =>
+      viewfinderFilterEnabled ? viewfinderFilter : PhotoFilter.original;
+  bool filtering = false;
+  bool working = false, mirrored = false, grid = false;
+  double opacity = .50, angle = 0, startAngle = 0;
   int step = 0, countdown = 0;
   bool selfTimer = false, inGallery = false;
   @override
@@ -51,26 +94,26 @@ class _ViewfinderState extends State<Viewfinder> {
   }
 
   void startCamera() {
-    session = ShootSession()..addListener(refresh);
+    session = (widget.acquireCamera?.call() ?? ShootSession())
+      ..addListener(refresh);
+    guideCamera = session!.controller;
+    zoom = session!.initialZoom;
   }
 
   void refresh() {
     if (guideCamera != session?.controller) {
       guideKey = GlobalKey<LiveGuideState>();
       guideCamera = session?.controller;
+      zoom = session?.initialZoom ?? 1;
     }
 
-    if (mounted) setState(() {});
-  }
-
-  void useDemo() {
-    session?.removeListener(refresh);
-    session?.dispose();
-    setState(() => session = null);
+    if (!mounted) return;
+    setState(() {});
   }
 
   @override
   void dispose() {
+    allPoseScroll.dispose();
     session?.removeListener(refresh);
     session?.dispose();
     super.dispose();
@@ -100,28 +143,27 @@ class _ViewfinderState extends State<Viewfinder> {
     }
   }
 
-  Future<void> sharePhoto(BuildContext anchor) async {
-    final path = photo;
-    if (working || path == null) return;
-    final box = anchor.findRenderObject() as RenderBox;
-    final origin = box.localToGlobal(Offset.zero) & box.size;
-    setState(() => working = true);
-    try {
-      await SharePlus.instance.share(
-        ShareParams(files: [XFile(path)], sharePositionOrigin: origin),
-      );
-    } catch (e) {
-      AppLog.error('share_failed', e);
-      notice('未能打开系统分享，请重试');
-    } finally {
-      if (mounted) setState(() => working = false);
-    }
-  }
-
   Future<void> shoot() async {
     if (working) return;
     final camera = session?.controller;
-    if (session != null && camera == null) return;
+    final current = session;
+    if (current != null && camera == null) {
+      setState(() => working = true);
+      try {
+        await current.ready;
+        if (!mounted || session != current) return;
+        if (current.permissionDenied) {
+          await MediaAccess.camera.guide(context);
+        } else if (current.needsPermissionRequest) {
+          current.configure(requestPermission: true);
+          await current.ready;
+        }
+      } finally {
+        if (mounted) setState(() => working = false);
+      }
+      return;
+    }
+    final preset = captureFilter;
     setState(() => working = true);
     try {
       if (selfTimer) {
@@ -138,13 +180,34 @@ class _ViewfinderState extends State<Viewfinder> {
       }
       await guideKey.currentState?.suspend();
       if (!mounted || camera != session?.controller) return;
+      if (camera != null && Platform.isIOS) {
+        // The Dart filter pipeline decodes JPEG. Unfiltered shots can start
+        // and finish in the camera's native HEIF representation.
+        await CameraPlatform.instance.setImageFileFormat(
+          camera.cameraId,
+          preset == PhotoFilter.original
+              ? ImageFileFormat.heif
+              : ImageFileFormat.jpeg,
+        );
+      }
       final file = await camera?.takePicture();
       if (file != null) AppLog.event('photo_captured');
+      var result = file?.path;
+      if ((preset != PhotoFilter.original ||
+              (file != null && cropRatio != null)) &&
+          mounted) {
+        setState(() => filtering = true);
+        try {
+          result = await filteredPhoto(file?.path, preset, 1);
+        } catch (e) {
+          AppLog.error('capture_filter_failed', e);
+          notice('照片处理失败，已保留原图');
+        }
+      }
       if (mounted) {
         setState(() {
-          photo = file?.path;
+          photo = result;
           preview = true;
-          saved = false;
           inGallery = false;
         });
       }
@@ -154,7 +217,7 @@ class _ViewfinderState extends State<Viewfinder> {
     } finally {
       if (mounted) {
         setState(() {
-          working = false;
+          working = filtering = false;
           countdown = 0;
         });
       }
@@ -162,39 +225,199 @@ class _ViewfinderState extends State<Viewfinder> {
   }
 
   Future<void> save() async {
-    if (working || saved || photo == null) return;
+    if (working || photo == null) return;
     setState(() => working = true);
     try {
       if (!inGallery) {
-        await Gal.putImage(photo!);
+        if (!await allowAlbumSave(context) || !mounted) return;
+        await Gal.putImage(photo!, album: photoAlbum);
         inGallery = true;
       }
       await widget.onSaved?.call(pose, photo!);
       AppLog.event('photo_saved');
-      if (mounted) setState(() => saved = true);
+      if (mounted) {
+        setState(() {
+          preview = false;
+          photo = null;
+        });
+      }
     } catch (e) {
+      if (MediaAccess.deniedBy(e) case final access?) {
+        if (mounted) await access.guide(context);
+        return;
+      }
       AppLog.error('save_failed', e);
-      notice(inGallery ? '原片已存相册，更新拍摄记录失败，可重试' : '保存失败，请检查相册权限后重试');
+      notice(inGallery ? '照片已存相册，更新拍摄记录失败，可重试' : '保存失败，请检查相册权限后重试');
     } finally {
       if (mounted) setState(() => working = false);
     }
   }
 
+  Future<String?> filteredPhoto(
+    String? original,
+    PhotoFilter preset,
+    double strength,
+  ) async {
+    final lut = preset.lut;
+    if ((preset == PhotoFilter.original || strength == 0) &&
+        cropRatio == null) {
+      return original;
+    }
+    final data = lut == null
+        ? null
+        : await rootBundle.loadString('assets/filters/$lut.json');
+    final sample = original == null ? await rootBundle.load(demoScene) : null;
+    final temporary = await getTemporaryDirectory();
+    final base = '${temporary.path}/picpic-${const Uuid().v4()}';
+    final native = Platform.isIOS && original != null;
+    Future<String> finish(String source, double? ratio) async {
+      final output = await const MethodChannel('viitorcam/camera')
+          .invokeMethod<String>('exportPhoto', {
+            'source': source,
+            'base': base,
+            'ratio': ratio,
+          });
+      if (output == null) throw StateError('Missing exported photo');
+      return output;
+    }
+
+    if (native && preset == PhotoFilter.original) {
+      return finish(original, cropRatio);
+    }
+    final path = native ? '$base.png' : '$base.jpg';
+    try {
+      await renderFilteredPhoto(
+        sourcePath: original,
+        sample: sample?.buffer.asUint8List(
+          sample.offsetInBytes,
+          sample.lengthInBytes,
+        ),
+        outputPath: path,
+        lutJson: data,
+        recipe: preset.recipe,
+        cropRatio: cropRatio,
+        strength: strength,
+      );
+      return native ? await finish(path, null) : path;
+    } finally {
+      if (native && await File(path).exists()) await File(path).delete();
+    }
+  }
+
+  Widget filterChoices(
+    List<PhotoFilter> presets,
+    PhotoFilter selected,
+    ValueChanged<PhotoFilter>? onSelect,
+  ) => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    child: Row(
+      children: [
+        for (final preset in presets)
+          Padding(
+            padding: const EdgeInsetsDirectional.only(end: 6),
+            child: ChoiceChip(
+              label: Text(preset.label),
+              selected: selected == preset,
+              onSelected: onSelect == null ? null : (_) => onSelect(preset),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  Widget viewfinderFilterControls() => FutureBuilder<List<PhotoFilter>>(
+    future: filterCatalog,
+    builder: (context, snapshot) {
+      final presets = snapshot.data;
+      if (snapshot.hasError) return const Chip(label: Text('滤镜列表无法加载'));
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FilterChip(
+            label: Text(viewfinderFilterEnabled ? '关闭滤镜' : '开启滤镜'),
+            selected: viewfinderFilterEnabled,
+            avatar: const Icon(Icons.filter_vintage_outlined, size: 17),
+            showCheckmark: false,
+            onSelected: working || presets == null || presets.isEmpty
+                ? null
+                : (enabled) => setState(() {
+                    viewfinderFilterEnabled = enabled;
+                    if (enabled && viewfinderFilter == PhotoFilter.original) {
+                      viewfinderFilter = presets.first;
+                    }
+                  }),
+          ),
+          if (viewfinderFilterEnabled && presets != null)
+            filterChoices(
+              presets,
+              viewfinderFilter,
+              working
+                  ? null
+                  : (preset) => setState(() => viewfinderFilter = preset),
+            ),
+        ],
+      );
+    },
+  );
+
+  final previewFrame = GlobalKey();
+
+  Future<void> focusAt(TapUpDetails tap) async {
+    final camera = session?.controller;
+    final frame = previewFrame.currentContext?.findRenderObject();
+    if (working ||
+        camera == null ||
+        !camera.value.focusPointSupported ||
+        frame is! RenderBox ||
+        !frame.hasSize) {
+      return;
+    }
+    // The full preview sits inside a cropped FittedBox. Convert the tap
+    // through that transform before normalizing to camera coordinates.
+    final point = frame.globalToLocal(tap.globalPosition);
+    final target = Offset(
+      (point.dx / frame.size.width).clamp(0, 1),
+      (point.dy / frame.size.height).clamp(0, 1),
+    );
+    try {
+      await camera.setFocusPoint(target);
+    } on CameraException {
+      if (mounted && camera == session?.controller) notice('当前镜头无法调整对焦点');
+    }
+  }
+
   Widget scene() {
     if (preview && photo != null) {
-      return Image.file(File(photo!), fit: BoxFit.cover);
+      return Image.file(File(photo!), fit: BoxFit.contain);
     }
     if (session == null) {
-      return Image.asset('assets/street.jpg', fit: BoxFit.cover);
+      return ClipRect(
+        child: LayoutBuilder(
+          builder: (context, bounds) => OverflowBox(
+            alignment: Alignment.topCenter,
+            minHeight: bounds.maxHeight + bounds.maxWidth * (33 / 390),
+            maxHeight: bounds.maxHeight + bounds.maxWidth * (33 / 390),
+            child: Transform.scale(
+              scale: zoom.clamp(1.0, 2.0),
+              child: Image.asset(
+                demoScene,
+                width: bounds.maxWidth,
+                fit: BoxFit.cover,
+              ),
+            ),
+          ),
+        ),
+      );
     }
     final camera = session!.controller;
-    if (camera == null) return const ColoredBox(color: Color(0xff242321));
+    if (camera == null) return const ColoredBox(color: Colors.black);
     final portrait = MediaQuery.orientationOf(context) == Orientation.portrait;
     final size = camera.value.previewSize!;
     return ClipRect(
       child: FittedBox(
         fit: BoxFit.cover,
         child: SizedBox(
+          key: previewFrame,
           width: portrait ? size.height : size.width,
           height: portrait ? size.width : size.height,
           child: CameraPreview(camera),
@@ -203,416 +426,953 @@ class _ViewfinderState extends State<Viewfinder> {
     );
   }
 
-  Future<void> choosePose() async {
-    final result = await showModalBottomSheet<Pose>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
+  void togglePanel(_CameraPanel value) =>
+      setState(() => panel = panel == value ? _CameraPanel.none : value);
+
+  void resetPose({bool resetScale = true}) {
+    mirrored = false;
+    angle = 0;
+    if (resetScale) scale = 1;
+    position = centered;
+  }
+
+  Future<void> selectPose(Pose result) async {
+    await guideKey.currentState?.suspend();
+    if (!mounted) return;
+    setState(() {
+      widget.onUse?.call(result);
+      pose = result;
+      step = 0;
+      poseLocked = false;
+      resetPose(resetScale: false);
+      panel = _CameraPanel.none;
+    });
+  }
+
+  Future<void> changeZoom(double level) async {
+    final camera = session?.controller;
+    if (working || (session != null && camera == null)) return;
+    if (camera == null) {
+      if (level == .5) {
+        notice('示例取景仅支持 1× 和 2×');
+      } else {
+        setState(() => zoom = level);
+      }
+      return;
+    }
+    if (!session!.usesVirtualCamera &&
+        camera.description.lensDirection == CameraLensDirection.back) {
+      if (level == .5 &&
+          session!.cameras.any(
+            (candidate) =>
+                candidate.lensDirection == CameraLensDirection.back &&
+                candidate.lensType == CameraLensType.ultraWide,
+          )) {
+        if (zoom != level) {
+          session!.selectBackLens(CameraLensType.ultraWide, zoom: .5);
+        }
+        return;
+      }
+      if (level >= 1 &&
+          camera.description.lensType == CameraLensType.ultraWide) {
+        session!.selectBackLens(CameraLensType.wide, zoom: level);
+        return;
+      }
+    }
+    setState(() => working = true);
+    try {
+      final min = await camera.getMinZoomLevel();
+      final max = await camera.getMaxZoomLevel();
+      if (!mounted || camera != session?.controller) return;
+      final nativeLevel = session!.nativeZoom(level);
+      if (nativeLevel < min || nativeLevel > max) {
+        notice('当前镜头不支持此焦距');
+        return;
+      }
+      await camera.setZoomLevel(nativeLevel);
+      if (mounted && camera == session?.controller) {
+        session!.rememberZoom(level);
+        setState(() => zoom = level);
+      }
+    } on CameraException {
+      notice('当前镜头无法调整焦距');
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
+
+  Widget allPosesPanel() {
+    final presets = Pose.selectable;
+    return CameraGlass(
+      radius: 20,
+      blur: 4.55,
+      child: SizedBox(
+        height: 380,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('选择姿势', style: TextStyle(fontSize: 20)),
-              const SizedBox(height: 16),
-              Flexible(
-                child: GridView.builder(
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 155,
-                    mainAxisExtent: 132,
-                  ),
-                  itemCount: Pose.values.length,
-                  itemBuilder: (context, index) {
-                    final p = Pose.values[index];
-                    return TextButton(
-                      onPressed: () => Navigator.pop(context, p),
-                      child: Column(
-                        children: [
-                          Expanded(child: PoseImage(p, thumbnail: true)),
-                          Text(
-                            p.title,
-                            style: const TextStyle(color: Colors.white),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: RawScrollbar(
+            controller: allPoseScroll,
+            thumbVisibility: true,
+            thickness: 5,
+            radius: const Radius.circular(8),
+            crossAxisMargin: 4,
+            thumbColor: cameraGlassTint,
+            child: GridView.builder(
+              controller: allPoseScroll,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 4,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 12,
+                childAspectRatio: 70 / 94,
               ),
-            ],
+              itemCount: presets.length,
+              itemBuilder: (context, index) {
+                final preset = presets[index];
+                return Semantics(
+                  button: true,
+                  label: preset.title,
+                  selected: pose.id == preset.id,
+                  child: GestureDetector(
+                    onTap: () => selectPose(preset),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: ColoredBox(
+                        color: const Color(0xfff0ddd1),
+                        child: preset.svg == null
+                            ? Image.asset(
+                                preset.asset,
+                                fit: BoxFit.cover,
+                                cacheWidth: 210,
+                              )
+                            : PoseImage(preset, thumbnail: true),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
           ),
         ),
       ),
     );
-    if (result != null && mounted) {
-      await guideKey.currentState?.suspend();
-      if (!mounted) return;
-      setState(() {
-        widget.onUse?.call(result);
-        pose = result;
-        step = 0;
-        angle = 0;
-        mirrored = false;
-        scale = 1;
-        position = centered;
-      });
-    }
   }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Colors.black,
-    body: Stack(
-      fit: StackFit.expand,
-      children: [
-        scene(),
-        if (grid && !preview)
-          const IgnorePointer(child: CustomPaint(painter: GridLines())),
-        if (!preview)
-          LayoutBuilder(
-            builder: (context, bounds) {
-              final width = bounds.maxWidth;
-              final height = bounds.maxHeight;
-              final h = (height * pose.heightFraction * scale).clamp(
-                1.0,
-                height,
-              );
-              final w = (h * pose.aspectRatio).clamp(1.0, width);
-              final dx = width - w, dy = height - h;
-              return Stack(
+  Widget poseOverlay() => LayoutBuilder(
+    builder: (context, bounds) {
+      final width = bounds.maxWidth;
+      final height = bounds.maxHeight;
+      final figure = pose.guideBounds;
+      final aspect = figure == null
+          ? pose.aspectRatio
+          : figure.width / figure.height;
+      final targetHeight =
+          height * (figure == null ? pose.heightFraction : .66) * scale;
+      final h = targetHeight.clamp(0.0, height).clamp(0.0, width / aspect);
+      final w = h * aspect;
+      final factor = figure == null ? 1.0 : h / figure.height;
+      final dx = width - w, dy = height - h;
+      return Stack(
+        children: [
+          Positioned(
+            left: dx * position.dx,
+            top:
+                (dy * position.dy +
+                        (pose == Pose.cameraBalance ? height * 10.5 / 585 : 0))
+                    .clamp(0.0, dy),
+            width: w,
+            height: h,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onScaleStart: poseLocked
+                  ? null
+                  : (_) {
+                      startScale = scale;
+                      startAngle = angle;
+                    },
+              onScaleUpdate: poseLocked
+                  ? null
+                  : (d) => setState(() {
+                      angle = startAngle + d.rotation;
+                      scale = (startScale * d.scale).clamp(.55, 1.55);
+                      position = Offset(
+                        dx <= 0
+                            ? .5
+                            : (position.dx + d.focalPointDelta.dx / dx).clamp(
+                                0,
+                                1,
+                              ),
+                        dy <= 0
+                            ? .5
+                            : (position.dy + d.focalPointDelta.dy / dy).clamp(
+                                0,
+                                1,
+                              ),
+                      );
+                    }),
+              child: Opacity(
+                opacity: opacity,
+                child: Transform.rotate(
+                  angle: angle,
+                  child: Transform.flip(
+                    flipX: mirrored,
+                    child: pose.guideAsset == null
+                        ? PoseImage(pose)
+                        : Stack(
+                            children: [
+                              Positioned(
+                                left: -figure!.left * factor,
+                                top: -figure.top * factor,
+                                width: pose.guideSize!.width * factor,
+                                height: pose.guideSize!.height * factor,
+                                child: Image.asset(
+                                  pose.guideAsset!,
+                                  gaplessPlayback: true,
+                                ),
+                              ),
+                            ],
+                          ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+
+  Widget toolbarButton(String label, Widget icon, VoidCallback? onPressed) =>
+      IconButton(
+        tooltip: label,
+        constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+        visualDensity: VisualDensity.standard,
+        style: IconButton.styleFrom(
+          minimumSize: const Size(40, 40),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        padding: EdgeInsets.zero,
+        color: cameraPaper,
+        onPressed: onPressed,
+        icon: Opacity(opacity: onPressed == null ? .5 : 1, child: icon),
+      );
+
+  Widget toolbar() {
+    final camera = session?.controller;
+    final canFlip =
+        session?.cameras.map((c) => c.lensDirection).toSet().length == 2;
+    return Padding(
+      padding: MediaQuery.sizeOf(context).width < 350
+          ? const EdgeInsets.symmetric(horizontal: 6)
+          : const EdgeInsets.symmetric(horizontal: 18),
+      child: Row(
+        children: [
+          CameraGlass(
+            radius: 20,
+            tint: const Color(0xcc242424),
+            child: toolbarButton('返回', const CameraGlyph('close'), () {
+              Navigator.maybePop(context);
+            }),
+          ),
+          if (widget.showFilterControls)
+            toolbarButton(
+              '滤镜',
+              Icon(
+                viewfinderFilterEnabled
+                    ? Icons.filter_vintage
+                    : Icons.filter_vintage_outlined,
+                size: 19,
+              ),
+              working ? null : () => togglePanel(_CameraPanel.filters),
+            ),
+          const Spacer(),
+          CameraGlass(
+            radius: 20,
+            tint: const Color(0xcc242424),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Positioned(
-                    left: dx * position.dx,
-                    top: dy * position.dy,
-                    width: w,
-                    height: h,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onScaleStart: (_) {
-                        startScale = scale;
-                        startAngle = angle;
-                      },
-                      onScaleUpdate: (d) => setState(() {
-                        angle = startAngle + d.rotation;
-                        scale = (startScale * d.scale).clamp(.55, 1.55);
-                        position = Offset(
-                          dx <= 0
-                              ? .5
-                              : (position.dx + d.focalPointDelta.dx / dx).clamp(
-                                  0,
-                                  1,
-                                ),
-                          dy <= 0
-                              ? .5
-                              : (position.dy + d.focalPointDelta.dy / dy).clamp(
-                                  0,
-                                  1,
-                                ),
-                        );
-                      }),
-                      child: Opacity(
-                        opacity: opacity,
-                        child: Transform.rotate(
-                          angle: angle,
-                          child: Transform.flip(
-                            flipX: mirrored,
-                            child: PoseImage(pose),
+                  toolbarButton(
+                    camera?.value.flashMode == FlashMode.always
+                        ? '关闭闪光灯'
+                        : '开启闪光灯',
+                    camera?.value.flashMode == FlashMode.always
+                        ? const Icon(Icons.flash_on_outlined)
+                        : const CameraGlyph('flash'),
+                    !working &&
+                            camera?.description.lensDirection ==
+                                CameraLensDirection.back
+                        ? toggleFlash
+                        : null,
+                  ),
+                  toolbarButton(
+                    selfTimer ? '关闭三秒自拍' : '三秒自拍',
+                    selfTimer
+                        ? const Icon(Icons.timer_3_outlined)
+                        : const CameraGlyph('clock'),
+                    working
+                        ? null
+                        : () => setState(() => selfTimer = !selfTimer),
+                  ),
+                  toolbarButton(
+                    '拍摄比例 ${ratio.label}',
+                    Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        const CameraGlyph('ratio'),
+                        Text(
+                          ratio.label,
+                          style: const TextStyle(
+                            fontSize: 8,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
+                      ],
+                    ),
+                    working ? null : () => setState(() => ratio = ratio.next),
+                  ),
+                  toolbarButton(
+                    '构图网格',
+                    grid
+                        ? const Icon(Icons.grid_on)
+                        : const CameraGlyph('grid'),
+                    () => setState(() => grid = !grid),
+                  ),
+                  toolbarButton(
+                    session == null ? '打开相机' : '切换镜头',
+                    const CameraGlyph('camera'),
+                    working
+                        ? null
+                        : session == null
+                        ? () => setState(startCamera)
+                        : canFlip
+                        ? session!.flip
+                        : null,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget focusControl() => CameraGlass(
+    radius: 18,
+    blur: 2,
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final (level, text) in [
+          if (Theme.of(context).platform != TargetPlatform.iOS ||
+              session?.hasUltraWide == true)
+            (0.5, '0.5×'),
+          (1.0, '1×'),
+          (2.0, '2×'),
+        ])
+          Semantics(
+            button: true,
+            selected: zoom == level,
+            child: InkWell(
+              onTap: working ? null : () => changeZoom(level),
+              child: SizedBox(
+                width: 52,
+                height: 36,
+                child: Center(
+                  child: Container(
+                    width: 42,
+                    height: 28,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: zoom == level ? cameraPaper : Colors.transparent,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Text(
+                      text,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: zoom == level
+                            ? const Color(0xff020202)
+                            : cameraPaper,
                       ),
                     ),
                   ),
-                ],
-              );
-            },
+                ),
+              ),
+            ),
           ),
-        SafeArea(
-          child: Stack(
+      ],
+    ),
+  );
+
+  Widget guidance() => CameraGlass(
+    radius: 19,
+    blur: 10,
+    border: true,
+    child: InkWell(
+      onTap: working
+          ? null
+          : () => setState(() {
+              step = (step + 1) % pose.steps.length;
+            }),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 38),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.only(
+            start: 14,
+            end: 10,
+            top: 4,
+            bottom: 4,
+          ),
+          child: Row(
             children: [
-              Align(
-                alignment: Alignment.topCenter,
+              CircleAvatar(
+                radius: 8,
+                backgroundColor: cameraPaper,
+                child: Text(
+                  '${step + 1}',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: cameraInk,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  pose.steps[step],
+                  style: const TextStyle(color: cameraPaper, fontSize: 14),
+                ),
+              ),
+              const CameraGlyph('right'),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget quickPoses() {
+    final presets = Pose.formal.take(4);
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      reverse: true,
+      padding: const EdgeInsetsDirectional.only(end: 23),
+      child: Row(
+        spacing: 10,
+        children: [
+          for (final preset in presets)
+            Semantics(
+              button: true,
+              selected: pose.id == preset.id,
+              label: preset.title,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: working ? null : () => selectPose(preset),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.asset(
+                    preset.asset,
+                    width: 70,
+                    height: 94,
+                    fit: BoxFit.contain,
+                    cacheWidth: 210,
+                  ),
+                ),
+              ),
+            ),
+          CameraGlass(
+            radius: 8,
+            child: InkWell(
+              onTap: working ? null : () => togglePanel(_CameraPanel.allPoses),
+              child: SizedBox(
+                width: 70,
+                height: 94,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Image.asset(
+                      'assets/camera/all-poses.png',
+                      color: cameraPaper,
+                      width: 22,
+                      height: 18,
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      '全部姿势',
+                      style: TextStyle(color: cameraPaper, fontSize: 8),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget adjustmentPanel() {
+    Widget action(String text, String glyph, VoidCallback onTap) => InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            CameraGlyph(glyph),
+            const SizedBox(width: 5),
+            Text(
+              text,
+              style: const TextStyle(color: cameraPaper, fontSize: 13),
+            ),
+          ],
+        ),
+      ),
+    );
+    return CameraGlass(
+      radius: 20,
+      child: Container(
+        height: 104,
+        padding: const EdgeInsets.fromLTRB(16, 11, 16, 8),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: action(
+                    '翻转',
+                    'flip',
+                    () => setState(() => mirrored = !mirrored),
+                  ),
+                ),
+                Expanded(
+                  child: action(
+                    '复位',
+                    'reset',
+                    () => setState(() {
+                      resetPose();
+                      opacity = .50;
+                    }),
+                  ),
+                ),
+                Expanded(
+                  child: action(
+                    poseLocked ? '解锁' : '锁定',
+                    'lock',
+                    () => setState(() => poseLocked = !poseLocked),
+                  ),
+                ),
+              ],
+            ),
+            const Divider(color: Colors.white24, height: 17),
+            Row(
+              children: [
+                const Text(
+                  '透明度',
+                  style: TextStyle(color: cameraPaper, fontSize: 13),
+                ),
+                Expanded(
+                  child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 2,
+                      activeTrackColor: cameraPaper,
+                      inactiveTrackColor: cameraGlassTint,
+                      thumbColor: cameraPaper,
+                      thumbShape: const RoundSliderThumbShape(
+                        enabledThumbRadius: 4,
+                      ),
+                      overlayShape: const RoundSliderOverlayShape(
+                        overlayRadius: 9,
+                      ),
+                    ),
+                    child: Slider(
+                      value: opacity,
+                      semanticFormatterCallback: (value) =>
+                          '透明度 ${(value * 100).round()}%',
+                      onChanged: (value) => setState(() => opacity = value),
+                    ),
+                  ),
+                ),
+                Text(
+                  '${(opacity * 100).round()}%',
+                  style: const TextStyle(color: cameraPaper, fontSize: 13),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget viewport({
+    bool immersive = false,
+    double topInset = 0,
+    double bottomInset = 0,
+  }) {
+    final framed = GestureDetector(
+      onTapUp: session?.controller == null ? null : focusAt,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          FilterViewfinder(
+            filter: captureFilter,
+            onUnavailable: () => notice('实时滤镜暂不可用，拍摄后会应用滤镜'),
+            child: scene(),
+          ),
+          if (grid)
+            const IgnorePointer(child: CustomPaint(painter: GridLines())),
+          if (ratio == _PhotoRatio.twoByThree ||
+              ratio == _PhotoRatio.nineBySixteen ||
+              panel != _CameraPanel.none)
+            poseOverlay(),
+        ],
+      ),
+    );
+    final aspect = cropRatio;
+    final displayAspect =
+        MediaQuery.orientationOf(context) == Orientation.portrait
+        ? (aspect == null ? null : 1 / aspect)
+        : aspect;
+    return ClipRect(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          const ColoredBox(color: Colors.black),
+          if (displayAspect == null || immersive)
+            framed
+          else
+            Center(
+              child: AspectRatio(aspectRatio: displayAspect, child: framed),
+            ),
+          Positioned(
+            top: immersive ? topInset + 78 : 16,
+            left: 23,
+            right: 23,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                guidance(),
+                if (showActionMatching &&
+                    session?.controller != null &&
+                    pose.supportsGuidance)
+                  LiveGuide(
+                    key: guideKey,
+                    camera: session!.controller!,
+                    references: Pose.duoRigs[pose.id] ?? [Pose.rigs[pose.id]!],
+                    aspect: pose.aspectRatio,
+                    flip: mirrored,
+                    angle: angle,
+                  ),
+              ],
+            ),
+          ),
+          Positioned(
+            bottom: immersive ? bottomInset + 122 : 16,
+            left: 0,
+            right: 0,
+            child: Center(child: focusControl()),
+          ),
+          if (panel == _CameraPanel.poses)
+            Positioned(
+              bottom: immersive ? bottomInset + 175 : 69,
+              left: 0,
+              right: 0,
+              child: quickPoses(),
+            ),
+          if (panel == _CameraPanel.allPoses) ...[
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => togglePanel(_CameraPanel.allPoses),
+              ),
+            ),
+            Positioned(
+              top: immersive ? topInset + 124 : 62,
+              bottom: immersive ? bottomInset + 167 : 61,
+              left: 23,
+              right: 23,
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: allPosesPanel(),
+              ),
+            ),
+          ],
+          if (panel == _CameraPanel.adjustment)
+            Positioned(
+              bottom: immersive ? bottomInset + 174 : 68,
+              left: 23,
+              right: 23,
+              child: TapRegion(
+                behavior: HitTestBehavior.opaque,
+                consumeOutsideTaps: true,
+                onTapOutside: (_) => setState(() => panel = _CameraPanel.none),
+                child: adjustmentPanel(),
+              ),
+            ),
+          if (panel == _CameraPanel.filters)
+            Positioned(
+              bottom: immersive ? bottomInset + 174 : 68,
+              left: 23,
+              right: 23,
+              child: CameraGlass(
+                radius: 20,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Row(
-                        children: [
-                          if (Navigator.canPop(context))
-                            IconButton(
-                              tooltip: '返回',
-                              onPressed: () => Navigator.pop(context),
-                              icon: const Icon(Icons.close),
-                            ),
-                          const Flexible(
-                            child: Text(
-                              'PicPic',
-                              style: TextStyle(
-                                fontFamily: 'Georgia',
-                                fontSize: 28,
-                                fontWeight: FontWeight.bold,
-                                shadows: [Shadow(blurRadius: 6)],
-                              ),
-                            ),
-                          ),
-                          const Spacer(),
-                          if (!preview)
-                            DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: Colors.black54,
-                                borderRadius: BorderRadius.circular(24),
-                              ),
-                              child: Row(
-                                children: [
-                                  IconButton(
-                                    tooltip: '构图网格',
-                                    onPressed: () =>
-                                        setState(() => grid = !grid),
-                                    icon: Icon(
-                                      grid ? Icons.grid_on : Icons.grid_off,
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: '镜像人偶',
-                                    onPressed: () =>
-                                        setState(() => mirrored = !mirrored),
-                                    icon: const Icon(Icons.flip),
-                                  ),
-                                  IconButton(
-                                    tooltip: '人偶透明度',
-                                    onPressed: () => setState(
-                                      () => opacity = opacity == .56
-                                          ? .32
-                                          : opacity == .32
-                                          ? .8
-                                          : .56,
-                                    ),
-                                    icon: const Icon(Icons.opacity),
-                                  ),
-                                  if (session?.controller != null &&
-                                      session!.cameras
-                                              .map((c) => c.lensDirection)
-                                              .toSet()
-                                              .length >
-                                          1)
-                                    IconButton(
-                                      tooltip: '切换镜头',
-                                      onPressed: working ? null : session!.flip,
-                                      icon: const Icon(
-                                        Icons.cameraswitch_outlined,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      if (preview)
-                        const Chip(label: Text('成片预览'))
-                      else
-                        TextButton.icon(
-                          style: TextButton.styleFrom(
-                            backgroundColor: Colors.black54,
-                            foregroundColor: Colors.white,
-                          ),
-                          onPressed: () =>
-                              setState(() => step = (step + 1) % 3),
-                          icon: Text('${step + 1}/3'),
-                          label: Text(pose.steps[step]),
-                        ),
-                      if (session?.controller case final camera?
-                          when !preview && pose.supportsGuidance)
-                        LiveGuide(
-                          key: guideKey,
-                          camera: camera,
-                          references:
-                              Pose.duoRigs[pose.id] ?? [Pose.rigs[pose.id]!],
-                          aspect: pose.aspectRatio,
-                          flip: mirrored,
-                          angle: angle,
-                        ),
-                      if (!preview &&
-                          session?.controller != null &&
-                          !pose.supportsGuidance)
+                      viewfinderFilterControls(),
+                      if (viewfinderFilterEnabled &&
+                          !FilterViewfinder.supported)
                         const Text(
-                          '此姿势可手动对齐',
-                          style: TextStyle(
-                            color: Colors.white,
-                            backgroundColor: Colors.black54,
-                          ),
-                        ),
-                      if (!preview && session == null)
-                        TextButton(
-                          onPressed: () => setState(startCamera),
-                          child: const Text(
-                            '示例取景 · 打开相机',
-                            style: TextStyle(
-                              color: Colors.white,
-                              shadows: [Shadow(blurRadius: 5)],
-                            ),
-                          ),
+                          '此设备在拍摄后应用滤镜',
+                          style: TextStyle(color: cameraPaper),
                         ),
                     ],
                   ),
                 ),
               ),
-              if (countdown > 0)
-                Center(
-                  child: Text(
-                    '$countdown',
-                    style: const TextStyle(
-                      fontSize: 72,
-                      fontWeight: FontWeight.bold,
-                      shadows: [Shadow(blurRadius: 8)],
+            ),
+          if (countdown > 0 || filtering)
+            Center(
+              child: Text(
+                filtering ? '正在处理照片…' : '$countdown',
+                style: TextStyle(
+                  fontSize: filtering ? 17 : 72,
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  shadows: const [Shadow(blurRadius: 8)],
+                ),
+              ),
+            ),
+          if (session?.error != null &&
+              !session!.permissionDenied &&
+              session?.controller == null)
+            Center(
+              child: TextButton(
+                style: TextButton.styleFrom(foregroundColor: cameraPaper),
+                onPressed: session!.configure,
+                child: const Text('相机不可用，点击重试'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget captureControls() => SizedBox(
+    height: MediaQuery.orientationOf(context) == Orientation.landscape
+        ? 76
+        : 106,
+    child: Center(
+      child: SizedBox(
+        width: 390,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 42),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              CameraAction(
+                '姿势调整',
+                'adjust',
+                onTap: working
+                    ? null
+                    : () => togglePanel(_CameraPanel.adjustment),
+                active: panel == _CameraPanel.adjustment,
+              ),
+              Semantics(
+                button: true,
+                label: session == null ? '模拟拍照' : '拍照',
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: working ? null : shoot,
+                  child:
+                      ratio == _PhotoRatio.nineBySixteen &&
+                          MediaQuery.orientationOf(context) ==
+                              Orientation.portrait
+                      ? const ColorFiltered(
+                          colorFilter: ColorFilter.mode(
+                            cameraPaper,
+                            BlendMode.srcIn,
+                          ),
+                          child: CameraGlyph('shutter'),
+                        )
+                      : const CameraGlyph('shutter'),
+                ),
+              ),
+              CameraAction(
+                '选择姿势',
+                'pose',
+                onTap: working
+                    ? null
+                    : () => togglePanel(
+                        panel == _CameraPanel.allPoses
+                            ? _CameraPanel.allPoses
+                            : _CameraPanel.poses,
+                      ),
+                active: panel == _CameraPanel.poses,
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget review() {
+    const red = Color(0xffc44747);
+    const label = TextStyle(
+      fontSize: 16,
+      height: 22 / 16,
+      fontWeight: FontWeight.w500,
+    );
+    final retake = working ? null : () => setState(() => preview = false);
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 0),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: DecoratedBox(
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                color: Color(0xcc242424),
+              ),
+              child: toolbarButton('关闭预览', const CameraGlyph('close'), retake),
+            ),
+          ),
+        ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: photo != null
+                ? SizedBox.expand(child: scene())
+                : Center(
+                    child: AspectRatio(
+                      aspectRatio:
+                          MediaQuery.orientationOf(context) ==
+                              Orientation.portrait
+                          ? 1 / cropRatio!
+                          : cropRatio!,
+                      child: scene(),
                     ),
                   ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: red,
+                    side: const BorderSide(color: red),
+                    minimumSize: const Size.fromHeight(52),
+                    shape: const StadiumBorder(),
+                    textStyle: label,
+                  ),
+                  onPressed: retake,
+                  child: const Text('重新拍摄'),
                 ),
-              if (!preview && session != null && session!.controller == null)
-                Center(
-                  child: session!.error == null
-                      ? const CircularProgressIndicator()
-                      : Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(session!.error!),
-                                TextButton(
-                                  onPressed: session!.configure,
-                                  child: const Text('重试'),
-                                ),
-                                TextButton(
-                                  onPressed: useDemo,
-                                  child: const Text('体验示例取景'),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                ),
-              Align(
-                alignment: Alignment.bottomCenter,
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 25),
-                  child: preview
-                      ? Wrap(
-                          spacing: 12,
-                          children: [
-                            if (photo != null)
-                              FilledButton(
-                                onPressed: working || saved ? null : save,
-                                child: Text(saved ? '已保存' : '保存到相册'),
-                              ),
-                            if (photo != null)
-                              Builder(
-                                builder: (anchor) => OutlinedButton(
-                                  onPressed: working
-                                      ? null
-                                      : () => sharePhoto(anchor),
-                                  child: const Text('分享原片'),
-                                ),
-                              ),
-                            FilledButton.tonal(
-                              onPressed: working
-                                  ? null
-                                  : () => setState(() => preview = false),
-                              child: const Text('返回取景'),
-                            ),
-                          ],
-                        )
-                      : SizedBox(
-                          width: double.infinity,
-                          height: 72,
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              Positioned(
-                                left: 22,
-                                child: IconButton.filledTonal(
-                                  tooltip: selfTimer ? '关闭三秒自拍' : '三秒自拍',
-                                  onPressed: working
-                                      ? null
-                                      : () => setState(
-                                          () => selfTimer = !selfTimer,
-                                        ),
-                                  style: IconButton.styleFrom(
-                                    backgroundColor: Colors.black54,
-                                  ),
-                                  icon: Icon(
-                                    selfTimer
-                                        ? Icons.timer_3
-                                        : Icons.timer_outlined,
-                                  ),
-                                ),
-                              ),
-                              if (session?.controller case final camera?
-                                  when camera.description.lensDirection ==
-                                      CameraLensDirection.back)
-                                Positioned(
-                                  left: 66,
-                                  child: IconButton(
-                                    tooltip:
-                                        camera.value.flashMode ==
-                                            FlashMode.always
-                                        ? '关闭闪光灯'
-                                        : '开启闪光灯',
-                                    onPressed: working ? null : toggleFlash,
-                                    icon: Icon(switch (camera.value.flashMode) {
-                                      FlashMode.off => Icons.flash_off,
-                                      FlashMode.auto => Icons.flash_auto,
-                                      _ => Icons.flash_on,
-                                    }),
-                                  ),
-                                ),
-                              Semantics(
-                                button: true,
-                                label: session == null ? '模拟拍照' : '拍照',
-                                child: GestureDetector(
-                                  onTap: working ? null : shoot,
-                                  child: Container(
-                                    width: 72,
-                                    height: 72,
-                                    padding: const EdgeInsets.all(4),
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: Colors.white,
-                                        width: 2,
-                                      ),
-                                    ),
-                                    child: const DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        color: Colors.white,
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              Positioned(
-                                right: 22,
-                                child: IconButton.filledTonal(
-                                  tooltip: '选择姿势',
-                                  onPressed: working ? null : choosePose,
-                                  style: IconButton.styleFrom(
-                                    backgroundColor: Colors.black54,
-                                  ),
-                                  icon: PoseImage(pose, height: 33, width: 33),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: red,
+                    foregroundColor: cameraPaper,
+                    minimumSize: const Size.fromHeight(52),
+                    shape: const StadiumBorder(),
+                    textStyle: label,
+                  ),
+                  onPressed: working || photo == null ? null : save,
+                  child: const Text('保存照片'),
                 ),
               ),
             ],
           ),
         ),
       ],
-    ),
-  );
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final landscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    final padding = MediaQuery.paddingOf(context);
+    final topInset = padding.top < 46 ? 46.0 : padding.top;
+    final bottomInset = padding.bottom < 34 ? 34.0 : padding.bottom;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        backgroundColor: const Color(0xff020202),
+        body: ratio == _PhotoRatio.nineBySixteen && !landscape && !preview
+            ? Stack(
+                fit: StackFit.expand,
+                children: [
+                  viewport(
+                    immersive: true,
+                    topInset: topInset,
+                    bottomInset: bottomInset,
+                  ),
+                  Positioned(
+                    top: topInset,
+                    left: 0,
+                    right: 0,
+                    child: SizedBox(height: 73, child: toolbar()),
+                  ),
+                  Positioned(
+                    bottom: bottomInset + 6,
+                    left: 0,
+                    right: 0,
+                    child: captureControls(),
+                  ),
+                ],
+              )
+            : SafeArea(
+                minimum: landscape
+                    ? EdgeInsets.zero
+                    : const EdgeInsets.only(top: 46, bottom: 34),
+                child: preview
+                    ? review()
+                    : Column(
+                        children: [
+                          SizedBox(
+                            height: landscape ? 48 : 73,
+                            child: toolbar(),
+                          ),
+                          Expanded(
+                            child: landscape
+                                ? viewport()
+                                : Align(
+                                    alignment: ratio == _PhotoRatio.square
+                                        ? Alignment.center
+                                        : Alignment.topCenter,
+                                    child: AspectRatio(
+                                      aspectRatio: 1 / cropRatio!,
+                                      child: viewport(),
+                                    ),
+                                  ),
+                          ),
+                          captureControls(),
+                        ],
+                      ),
+              ),
+      ),
+    );
+  }
 }
 
 class GridLines extends CustomPainter {

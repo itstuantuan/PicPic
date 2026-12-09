@@ -1,8 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'agreement_link.dart';
+
+import 'package:flutter_svg/flutter_svg.dart';
 
 import 'additional_login.dart';
+import '../onboarding.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,8 +14,19 @@ import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import '../../core/network/api_client.dart';
 import 'account_service.dart';
 
+bool get mainlandRegion =>
+    WidgetsBinding.instance.platformDispatcher.locale.countryCode
+        ?.toUpperCase() ==
+    'CN';
+
 class AuthGate extends StatefulWidget {
-  const AuthGate({super.key, required this.service, required this.builder});
+  const AuthGate({
+    super.key,
+    required this.service,
+    required this.builder,
+    this.showOnboarding = false,
+  });
+  final bool showOnboarding;
   final AccountService service;
   final Widget Function(VoidCallback logout) builder;
 
@@ -22,15 +36,34 @@ class AuthGate extends StatefulWidget {
 
 class _AuthGateState extends State<AuthGate> {
   late Future<AccountSession?> session;
-  late final phoneRegion =
-      WidgetsBinding.instance.platformDispatcher.locale.countryCode
-          ?.toUpperCase() ==
-      'CN';
-
   @override
   void initState() {
     super.initState();
-    session = widget.service.restoreSession();
+    session = restore();
+  }
+
+  bool profileSaved = false;
+  Timer? renewal;
+
+  Future<AccountSession?> restore() async {
+    final restored = await widget.service.restoreSession();
+    return restored == null ? null : verify(restored);
+  }
+
+  Future<AccountSession?> verify(AccountSession value) async {
+    renewal?.cancel();
+    final result = await widget.service.verifySession(value);
+    final lifetime = widget.service.businessLifetime;
+    if (mounted && result != null && lifetime != null) {
+      renewal = Timer(lifetime, () => setState(() => session = restore()));
+    }
+    return result;
+  }
+
+  @override
+  void dispose() {
+    renewal?.cancel();
+    super.dispose();
   }
 
   Future<void>? loggingOut;
@@ -43,6 +76,7 @@ class _AuthGateState extends State<AuthGate> {
   Future<void> _logout() async {
     try {
       await widget.service.logout();
+      renewal?.cancel();
       if (mounted) {
         setState(() {
           session = Future.value(null);
@@ -68,22 +102,70 @@ class _AuthGateState extends State<AuthGate> {
           body: Center(
             child: TextButton(
               onPressed: () => setState(() {
-                session = widget.service.restoreSession();
+                session = restore();
               }),
-              child: const Text('无法读取登录状态，点击重试'),
+              child: const Text('无法验证登录状态，点击重试'),
             ),
           ),
         );
       }
       if (state.hasData) return widget.builder(logout);
+      if (widget.showOnboarding && !profileSaved) {
+        return OnboardingLoginFlow(
+          service: widget.service,
+          onLogin: (value) {
+            setState(() {
+              profileSaved = true;
+              session = verify(value);
+            });
+          },
+        );
+      }
       return _LoginPage(
         service: widget.service,
-        phoneRegion: phoneRegion,
+        phoneRegion: mainlandRegion,
         onLogin: (value) => setState(() {
-          session = Future.value(value);
+          session = verify(value);
         }),
       );
     },
+  );
+}
+
+class OnboardingLoginFlow extends StatefulWidget {
+  const OnboardingLoginFlow({
+    super.key,
+    required this.service,
+    required this.onLogin,
+    this.previewPlan = false,
+  });
+  final AccountService service;
+  final ValueChanged<AccountSession> onLogin;
+  final bool previewPlan;
+  @override
+  State<OnboardingLoginFlow> createState() => _OnboardingLoginFlowState();
+}
+
+class _OnboardingLoginFlowState extends State<OnboardingLoginFlow> {
+  bool login = false;
+  @override
+  Widget build(BuildContext context) => Stack(
+    children: [
+      Offstage(
+        offstage: login,
+        child: Onboarding(
+          previewPlan: widget.previewPlan,
+          onFinished: () => setState(() => login = true),
+        ),
+      ),
+      if (login)
+        _LoginPage(
+          service: widget.service,
+          phoneRegion: mainlandRegion,
+          onLogin: widget.onLogin,
+          onBack: () => setState(() => login = false),
+        ),
+    ],
   );
 }
 
@@ -91,29 +173,32 @@ class _LoginPage extends StatefulWidget {
   const _LoginPage({
     required this.service,
     required this.phoneRegion,
+    this.onBack,
     required this.onLogin,
   });
   final AccountService service;
   final bool phoneRegion;
+  final VoidCallback? onBack;
   final ValueChanged<AccountSession> onLogin;
   @override
   State<_LoginPage> createState() => _LoginPageState();
 }
 
 class _LoginPageState extends State<_LoginPage> {
-  bool? phoneOverride;
-  bool get showPhone => phoneOverride ?? widget.phoneRegion;
-  bool emailMode = false;
-  final email = TextEditingController();
-  final password = TextEditingController();
+  bool get showPhone => widget.phoneRegion;
+  bool agreed = false;
+  bool prompting = false;
+  bool phoneInvalid = false, codeInvalid = false;
+  String get phoneDigits => phone.text.replaceAll(' ', '');
+  String get codeDigits => code.text.replaceAll(' ', '');
   final phone = TextEditingController();
   final code = TextEditingController();
   final cancel = CancelToken();
   Timer? timer;
   bool busy = false;
   String? feedback;
-  String get number => '86-${phone.text}';
-  bool get validPhone => RegExp(r'^1[0-9]{10}$').hasMatch(phone.text);
+  String get number => '86-$phoneDigits';
+  bool get validPhone => RegExp(r'^1[3-9][0-9]{9}$').hasMatch(phoneDigits);
   int get seconds => widget.service.resendSeconds(number);
 
   @override
@@ -128,24 +213,65 @@ class _LoginPageState extends State<_LoginPage> {
   void dispose() {
     timer?.cancel();
     cancel.cancel();
-    email.dispose();
-    password.dispose();
     phone.dispose();
     code.dispose();
     super.dispose();
   }
 
   Future<void> submit({bool sendCode = false, LoginMethod? method}) async {
-    if (busy) return;
-    setState(() {
-      busy = true;
-      feedback = null;
-    });
+    if (busy || prompting) return;
     try {
+      if (!sendCode && !agreed) {
+        prompting = true;
+        final accepted = await showDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            backgroundColor: paper,
+            title: const Text('用户协议与隐私政策', style: TextStyle(color: ink)),
+            content: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text('登录前，请阅读并同意'),
+                link('《用户协议》', loginTermsUrl),
+                const Text('和'),
+                link('《隐私政策》', loginPrivacyUrl),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: ink),
+                onPressed: () => Navigator.pop(dialog, true),
+                child: const Text('同意并继续'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || accepted != true) return;
+        setState(() => agreed = true);
+      }
+      if (!sendCode &&
+          method == null &&
+          showPhone &&
+          (!validPhone || codeDigits.length != 6)) {
+        setState(() {
+          phoneInvalid = !validPhone;
+          codeInvalid = validPhone;
+          feedback = null;
+        });
+        return;
+      }
+      setState(() {
+        busy = true;
+        feedback = null;
+      });
       var consent = false;
       if (method == LoginMethod.fusion) {
-        const terms = String.fromEnvironment('TERMS_URL');
-        const privacy = String.fromEnvironment('PRIVACY_URL');
+        const terms = loginTermsUrl;
+        const privacy = loginPrivacyUrl;
         if (terms.isEmpty || privacy.isEmpty) {
           throw StateError('请先配置服务协议和隐私政策地址');
         }
@@ -163,6 +289,10 @@ class _LoginPageState extends State<_LoginPage> {
                     child: const Text('取消'),
                   ),
                   FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: ink,
+                      minimumSize: const Size.fromHeight(56),
+                    ),
                     onPressed: () => Navigator.pop(context, true),
                     child: const Text('同意并继续'),
                   ),
@@ -177,28 +307,24 @@ class _LoginPageState extends State<_LoginPage> {
           phone: number,
           cancelToken: cancel,
         );
-        feedback = '验证码已发送';
+        feedback = null;
       } else {
         final value = method != null
             ? await widget.service.additionalLogin(
                 method,
-                email: email.text,
-                password: password.text,
                 fusionConsent: consent,
                 cancelToken: cancel,
               )
             : showPhone
             ? await widget.service.phoneVerifyLogin(
                 phone: number,
-                code: code.text,
+                code: codeDigits,
                 cancelToken: cancel,
               )
             : await widget.service.googleLogin(cancelToken: cancel);
         if (mounted) widget.onLogin(value);
       }
     } on PhoneFallback {
-      phoneOverride = true;
-      emailMode = false;
       feedback = '请使用手机号和验证码登录';
     } catch (error) {
       feedback = switch (error) {
@@ -215,7 +341,22 @@ class _LoginPageState extends State<_LoginPage> {
         StateError e => e.message,
         _ => '请求失败，请重试',
       };
+      if (showPhone &&
+          method == null &&
+          !sendCode &&
+          error is AccountException &&
+          error.operation == AccountOperation.login &&
+          error.status == 3) {
+        codeInvalid = true;
+        final digits = codeDigits;
+        code.value = TextEditingValue(
+          text: digits,
+          selection: TextSelection.collapsed(offset: digits.length),
+        );
+        feedback = null;
+      }
     } finally {
+      prompting = false;
       if (mounted) {
         setState(() => busy = false);
         if (sendCode && seconds > 0) {
@@ -230,145 +371,359 @@ class _LoginPageState extends State<_LoginPage> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(28),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 400),
-            child: AutofillGroup(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+  Future<void> openAgreement(String url) async {
+    if (await launchAgreement(url)) return;
+    if (mounted) setState(() => feedback = '无法打开链接，请稍后重试');
+  }
+
+  Widget link(String title, String url) => Semantics(
+    link: true,
+    child: InkWell(
+      onTap: () => openAgreement(url),
+      child: Text(
+        title,
+        style: const TextStyle(decoration: TextDecoration.underline),
+      ),
+    ),
+  );
+  Widget agreementRow() {
+    return DefaultTextStyle(
+      style: const TextStyle(fontSize: 12, height: 1.5, color: ink),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Semantics(
+            checked: agreed,
+            button: true,
+            child: InkWell(
+              onTap: busy ? null : () => setState(() => agreed = !agreed),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    'ViiTorCam',
-                    style: Theme.of(context).textTheme.displayMedium,
+                  Container(
+                    width: 14,
+                    height: 14,
+                    margin: const EdgeInsets.only(left: 4, right: 6),
+                    decoration: BoxDecoration(
+                      color: agreed ? ink : paper,
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: ink),
+                    ),
+                    child: agreed
+                        ? const Icon(Icons.check, size: 11, color: paper)
+                        : null,
                   ),
-                  const SizedBox(height: 24),
-                  if (emailMode) ...[
-                    TextField(
-                      controller: email,
-                      enabled: !busy,
-                      keyboardType: TextInputType.emailAddress,
-                      decoration: const InputDecoration(labelText: "邮箱"),
-                    ),
-                    TextField(
-                      controller: password,
-                      enabled: !busy,
-                      obscureText: true,
-                      decoration: const InputDecoration(labelText: "密码"),
-                    ),
-                  ] else if (showPhone) ...[
-                    TextField(
-                      controller: phone,
-                      enabled: !busy,
-                      keyboardType: TextInputType.phone,
-                      autofillHints: const [
-                        AutofillHints.telephoneNumberNational,
-                      ],
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(11),
-                      ],
-                      onChanged: (_) => setState(() {
-                        feedback = null;
-                        code.clear();
-                      }),
-                      decoration: const InputDecoration(
-                        labelText: '手机号',
-                        prefixText: '+86 ',
-                      ),
-                    ),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: code,
-                            enabled: !busy,
-                            keyboardType: TextInputType.number,
-                            inputFormatters: [
-                              FilteringTextInputFormatter.digitsOnly,
-                            ],
-                            autofillHints: const [AutofillHints.oneTimeCode],
-                            onChanged: (_) => setState(() {}),
-                            decoration: const InputDecoration(labelText: '验证码'),
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: busy || !validPhone || seconds > 0
-                              ? null
-                              : () => submit(sendCode: true),
-                          child: Text(
-                            seconds > 0 ? '${seconds}s 后重发' : '获取验证码',
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-                  ],
-                  FilledButton(
-                    onPressed:
-                        busy ||
-                            (!emailMode &&
-                                showPhone &&
-                                (!validPhone || code.text.isEmpty))
-                        ? null
-                        : () => submit(
-                            method: emailMode ? LoginMethod.email : null,
-                          ),
-                    child: Text(
-                      emailMode || showPhone ? '登录' : 'Sign in with Google',
-                    ),
-                  ),
-                  ExpansionTile(
-                    title: const Text('其他登录方式'),
-                    children: [
-                      TextButton(
-                        onPressed: busy
-                            ? null
-                            : () => setState(() {
-                                phoneOverride = !showPhone;
-                                emailMode = false;
-                                feedback = null;
-                              }),
-                        child: Text(showPhone ? '使用 Google 登录' : '使用手机验证码'),
-                      ),
-                      for (final method in LoginMethod.values)
-                        if ((method != LoginMethod.apple &&
-                                    method != LoginMethod.alipay ||
-                                defaultTargetPlatform == TargetPlatform.iOS) &&
-                            (method != LoginMethod.facebook ||
-                                defaultTargetPlatform == TargetPlatform.iOS ||
-                                defaultTargetPlatform ==
-                                    TargetPlatform.android))
-                          TextButton(
-                            onPressed: busy
-                                ? null
-                                : () {
-                                    if (method == LoginMethod.email) {
-                                      setState(() {
-                                        emailMode = true;
-                                        feedback = null;
-                                      });
-                                    } else {
-                                      submit(method: method);
-                                    }
-                                  },
-                            child: Text(method.label),
-                          ),
-                    ],
-                  ),
-                  if (busy) const LinearProgressIndicator(),
-                  if (feedback != null)
-                    Semantics(liveRegion: true, child: Text(feedback!)),
+                  const Text('我已阅读并同意'),
                 ],
               ),
             ),
           ),
-        ),
+          link('《用户协议》', loginTermsUrl),
+          const Text('和'),
+          link('《隐私政策》', loginPrivacyUrl),
+        ],
       ),
-    ),
-  );
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget primaryLoginButton(String label) =>
+        FilledButton(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size.fromHeight(56),
+            backgroundColor: ink,
+            foregroundColor: paper,
+            textStyle: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          onPressed: busy ? null : () => submit(),
+          child: Text(label),
+        );
+    const red = Color(0xffd84242);
+    const fieldStyle = TextStyle(fontSize: 16, color: ink);
+    Widget field(Widget child, {String? error, double height = 56}) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          height: height,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          decoration: BoxDecoration(
+            color: blush,
+            borderRadius: BorderRadius.circular(12),
+            border: error == null ? null : Border.all(color: red),
+          ),
+          child: child,
+        ),
+        if (error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                error,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 12, color: red),
+              ),
+            ),
+          ),
+      ],
+    );
+    InputDecoration hint(String value) => InputDecoration(
+      hintText: value,
+      hintStyle: const TextStyle(color: Color(0xff79696c), fontSize: 14),
+      border: InputBorder.none,
+      enabledBorder: InputBorder.none,
+      focusedBorder: InputBorder.none,
+      filled: false,
+      isCollapsed: true,
+    );
+    return Scaffold(
+      backgroundColor: paper,
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: Opacity(
+              opacity: .05,
+              child: Image.asset(
+                'assets/onboarding/imgFabric.png',
+                fit: BoxFit.cover,
+              ),
+            ),
+          ),
+          Positioned.fill(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                23,
+                MediaQuery.paddingOf(context).top.clamp(52, 100).toDouble(),
+                23,
+                32,
+              ),
+              child: AutofillGroup(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (widget.onBack == null)
+                      const SizedBox(height: 44)
+                    else
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: SizedBox(
+                          width: 40,
+                          height: 44,
+                          child: IconButton(
+                            tooltip: '返回',
+                            onPressed: busy ? null : widget.onBack,
+                            icon: SvgPicture.asset(
+                              'assets/onboarding/back.svg',
+                              width: 24,
+                              height: 24,
+                            ),
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 26),
+                    const Text(
+                      '下次打开\n继续你的拍摄',
+                      style: TextStyle(
+                        color: ink,
+                        fontSize: 32,
+                        height: 42 / 32,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      '登录以保存方案和同步记录',
+                      style: TextStyle(
+                        color: Color(0xff79696c),
+                        fontSize: 14,
+                        height: 1.5,
+                      ),
+                    ),
+                    const SizedBox(height: 60),
+                    if (showPhone) ...[
+                      field(
+                        Row(
+                          children: [
+                            Text('+86', style: fieldStyle),
+                            const SizedBox(width: 10),
+                            Container(
+                              width: 1,
+                              height: 16,
+                              color: ink.withValues(alpha: .4),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TextField(
+                                controller: phone,
+                                enabled: !busy,
+                                style: fieldStyle.copyWith(
+                                  color: phoneInvalid ? red : ink,
+                                ),
+                                keyboardType: TextInputType.phone,
+                                autofillHints: const [
+                                  AutofillHints.telephoneNumberNational,
+                                ],
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.digitsOnly,
+                                  _GroupedDigits.phone,
+                                ],
+                                decoration: hint('输入手机号'),
+                                onChanged: (_) => setState(() {
+                                  feedback = null;
+                                  phoneInvalid =
+                                      phoneDigits.length >= 11 && !validPhone;
+                                  codeInvalid = false;
+                                  code.clear();
+                                }),
+                              ),
+                            ),
+                          ],
+                        ),
+                        height: 54,
+                        error: phoneInvalid ? "请输入有效的手机号" : null,
+                      ),
+                      const SizedBox(height: 16),
+                      field(
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: code,
+                                enabled: !busy,
+                                style: fieldStyle.copyWith(
+                                  color: codeInvalid ? red : ink,
+                                ),
+                                onChanged: (_) {
+                                  setState(() {
+                                    codeInvalid = false;
+                                    feedback = null;
+                                  });
+                                },
+                                keyboardType: TextInputType.number,
+                                autofillHints: const [
+                                  AutofillHints.oneTimeCode,
+                                ],
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.digitsOnly,
+                                  LengthLimitingTextInputFormatter(6),
+                                  _GroupedDigits.code,
+                                ],
+                                decoration: hint('请输入验证码'),
+                              ),
+                            ),
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                foregroundColor: ink,
+                                disabledForegroundColor: const Color(
+                                  0xff79696c,
+                                ),
+                                padding: EdgeInsets.zero,
+                              ),
+                              onPressed: busy || seconds > 0
+                                  ? null
+                                  : () {
+                                      if (validPhone) {
+                                        submit(sendCode: true);
+                                      } else {
+                                        setState(() {
+                                          phoneInvalid = true;
+                                          feedback = null;
+                                        });
+                                      }
+                                    },
+                              child: Text(
+                                seconds > 0 ? '$seconds 秒后重试' : '获取验证码',
+                              ),
+                            ),
+                          ],
+                        ),
+                        error: codeInvalid ? "验证码有误，请重试" : null,
+                      ),
+                      const SizedBox(height: 30),
+                    ],
+                    agreementRow(),
+                    const SizedBox(height: 30),
+                    primaryLoginButton(
+                      showPhone ? '使用手机号登录' : 'Sign in with Google',
+                    ),
+                    ...[
+                      const SizedBox(height: 16),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(56),
+                          foregroundColor: ink,
+                          side: const BorderSide(color: ink),
+                        ),
+                        onPressed: busy
+                            ? null
+                            : () => submit(method: LoginMethod.apple),
+                        icon: SvgPicture.asset(
+                          'assets/onboarding/apple.svg',
+                          width: 28,
+                          height: 28,
+                        ),
+                        label: const Text(
+                          '通过 Apple 继续',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (busy) const LinearProgressIndicator(),
+                    if (feedback != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Semantics(
+                          liveRegion: true,
+                          child: Text(feedback!, style: fieldStyle),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GroupedDigits extends TextInputFormatter {
+  const _GroupedDigits(this.length, this.breaks);
+  static const phone = _GroupedDigits(11, [3, 7]);
+  static const code = _GroupedDigits(6, [3]);
+  final int length;
+  final List<int> breaks;
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final digits = newValue.text;
+    if (digits.length != length ||
+        (length == 11 && !RegExp(r'^1[3-9]').hasMatch(digits))) {
+      return newValue;
+    }
+    final buffer = StringBuffer();
+    for (var i = 0; i < digits.length; i++) {
+      if (breaks.contains(i)) buffer.write(' ');
+      buffer.write(digits[i]);
+    }
+    int offset(int pos) =>
+        pos < 0 ? buffer.length : pos + breaks.where((i) => i <= pos).length;
+    return TextEditingValue(
+      text: buffer.toString(),
+      selection: TextSelection(
+        baseOffset: offset(newValue.selection.baseOffset),
+        extentOffset: offset(newValue.selection.extentOffset),
+      ),
+    );
+  }
 }

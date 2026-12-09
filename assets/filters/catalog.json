@@ -1,0 +1,219 @@
+[
+  {
+    "lut": "film_daily",
+    "label": "日系通透"
+  },
+  {
+    "lut": "film_warm_natural",
+    "label": "暖肤自然"
+  },
+  {
+    "lut": "bw_classic",
+    "label": "经典黑白"
+  },
+  {
+    "lut": "film_warm_vivid",
+    "label": "暖肤·浓郁"
+  },
+  {
+    "lut": "film_clean",
+    "label": "通透胶片"
+  },
+  {
+    "lut": "film_punch",
+    "label": "净彩"
+  },
+  {
+    "lut": "retro_red",
+    "label": "红调"
+  },
+  {
+    "lut": "retro_xpro",
+    "label": "交叉冲洗"
+  },
+  {
+    "lut": "retro_vivid",
+    "label": "浓彩复古"
+  },
+  {
+    "lut": "cine_print",
+    "label": "电影"
+  },
+  {
+    "lut": "cine_warm",
+    "label": "暖色电影"
+  },
+  {
+    "lut": "bw_fine",
+    "label": "细腻黑白"
+  },
+  {
+    "lut": "fuji_classic",
+    "label": "经典铬"
+  },
+  {
+    "lut": "fuji_velvia",
+    "label": "浓彩"
+  },
+  {
+    "lut": "fuji_astia",
+    "label": "柔和"
+  },
+  {
+    "lut": "fuji_proneg",
+    "label": "人像负片"
+  },
+  {
+    "lut": "kodachrome",
+    "label": "克罗姆"
+  },
+  {
+    "lut": "ektachrome",
+    "label": "冷调反转"
+  },
+  {
+    "lut": "instant_warm",
+    "label": "拍立得暖调"
+  },
+  {
+    "label": "日系清透",
+    "recipe": {
+      "tint": [
+        0.97,
+        1.035,
+        1.025
+      ],
+      "saturation": 1.03,
+      "contrast": 0.98,
+      "fade": 0.025
+    }
+  },
+  {
+    "label": "暖调人像",
+    "recipe": {
+      "tint": [
+        1.08,
+        1.015,
+        0.91
+      ],
+      "saturation": 0.91,
+      "contrast": 0.98,
+      "fade": 0.035
+    }
+  },
+  {
+    "label": "复古褪色",
+    "recipe": {
+      "tint": [
+        1.055,
+        1.025,
+        0.925
+      ],
+      "saturation": 0.72,
+      "contrast": 0.89,
+      "fade": 0.08
+    }
+  },
+  {
+    "label": "电影夜景",
+    "recipe": {
+      "tint": [
+        0.97,
+        1.015,
+        1.06
+      ],
+      "saturation": 0.88,
+      "contrast": 1.14,
+      "fade": 0.015,
+      "night": true
+    }
+  },
+  {
+    "label": "黑白纪实",
+    "recipe": {
+      "tint": [
+        1,
+        1,
+        1
+      ],
+      "saturation": 0,
+      "contrast": 1.17,
+      "fade": 0.018
+    }
+  },
+  {
+    "label": "iPhone 4 / 4s · 模拟",
+    "recipe": {
+      "tint": [
+        0.975,
+        1.008,
+        1.045
+      ],
+      "saturation": 0.94,
+      "contrast": 1.08,
+      "fade": 0,
+      "phone": [
+        1.4,
+        0.055,
+        0.045,
+        0.022
+      ]
+    }
+  },
+  {
+    "label": "iPhone 5 / 5s · 模拟",
+    "recipe": {
+      "tint": [
+        1.015,
+        1.008,
+        0.985
+      ],
+      "saturation": 1.04,
+      "contrast": 1.055,
+      "fade": 0,
+      "phone": [
+        0.9,
+        0.035,
+        0.026,
+        0.012
+      ]
+    }
+  },
+  {
+    "label": "iPhone 6 / 6s · 模拟",
+    "recipe": {
+      "tint": [
+        1.035,
+        1.008,
+        0.97
+      ],
+      "saturation": 0.97,
+      "contrast": 1.015,
+      "fade": 0.005,
+      "phone": [
+        1.1,
+        0.018,
+        0.015,
+        0.006
+      ]
+    }
+  },
+  {
+    "label": "DJI Osmo Pocket · 模拟",
+    "recipe": {
+      "tint": [
+        1.018,
+        1.008,
+        0.99
+      ],
+      "saturation": 1.04,
+      "contrast": 1.035,
+      "fade": 0,
+      "pocket": [
+        0.42,
+        0.035,
+        0.018
+      ]
+    }
+  }
+]

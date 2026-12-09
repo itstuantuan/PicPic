@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'catalog.dart';
+import 'media_permissions.dart';
 import 'notebook.dart';
 import 'pose_vision.dart';
 
@@ -46,6 +47,10 @@ class _CustomPoseState extends ConsumerState<CustomPosePage> {
     } on FormatException catch (e) {
       if (mounted) setState(() => error = e.message);
     } catch (e) {
+      if (MediaAccess.deniedBy(e) case final access?) {
+        if (mounted) await access.guide(context);
+        return;
+      }
       if (mounted) setState(() => error = '读取照片或运行模型失败，请换一张照片重试');
       debugPrint('PicPic pose extraction: $e');
     } finally {

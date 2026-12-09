@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 
 import 'catalog.dart';
+import 'media_permissions.dart';
 import 'cloud_service.dart';
 
 const taskStates = {
@@ -45,8 +46,8 @@ class SceneResults extends StatelessWidget {
           ),
         if (poses.isEmpty)
           TextButton(
-            onPressed: () => context.go('/poses'),
-            child: const Text('浏览姿势库'),
+            onPressed: () => context.go('/'),
+            child: const Text('浏览首页姿势'),
           ),
       ],
     );
@@ -86,6 +87,10 @@ class _StudioPageState extends State<StudioPage> {
         });
       }
     } catch (e) {
+      if (MediaAccess.deniedBy(e) case final access?) {
+        if (mounted) await access.guide(context);
+        return;
+      }
       if (mounted) setState(() => error = failure(e));
     } finally {
       if (mounted) setState(() => busy = false);
@@ -343,13 +348,15 @@ class _JobState extends State<JobPage> {
           ),
         );
       } else {
-        await Gal.putImageBytes(result!, name: 'PicPic-${widget.id}');
-        if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(const SnackBar(content: Text('已保存到相册')));
-        }
+        if (!await allowAlbumSave(context) || !mounted) return;
+        await Gal.putImageBytes(result!, album: photoAlbum, name: 'PicPic-${widget.id}');
+        if (mounted && context.canPop()) context.pop();
       }
     } catch (e) {
+      if (MediaAccess.deniedBy(e) case final access?) {
+        if (mounted) await access.guide(context);
+        return;
+      }
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(failure(e))));

@@ -1,4 +1,8 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
+
+enum AppleConfirmation { pending, accepted, otherAccount }
 
 /// Local Gin integration. The mock account is independent of the app login.
 class MembershipApi {
@@ -28,11 +32,37 @@ class MembershipApi {
   }
 
   Future<Map<String, dynamic>> status() async {
-    final response = await _client.get(
-      '/me/membership',
-      queryParameters: {'refresh': 1},
-    );
+    final response = await _client.get('/me/membership');
     return response.data['data'] as Map<String, dynamic>;
+  }
+
+  Future<Map<String, String>> historicalPeriods(
+    List<Map<String, Object>> periods,
+  ) async {
+    final response = await _client.post(
+      '/me/membership/history',
+      data: {'periods': periods},
+    );
+    return Map<String, String>.from(response.data['data'] as Map);
+  }
+
+  Stream<Map<String, dynamic>> membershipEvents() async* {
+    final response = await _client.get<ResponseBody>(
+      '/me/membership/events',
+      options: Options(
+        responseType: ResponseType.stream,
+        receiveTimeout: const Duration(seconds: 45),
+      ),
+    );
+    final lines = response.data!.stream
+        .cast<List<int>>()
+        .transform(utf8.decoder)
+        .transform(const LineSplitter());
+    await for (final line in lines) {
+      if (line.startsWith('data: ')) {
+        yield jsonDecode(line.substring(6)) as Map<String, dynamic>;
+      }
+    }
   }
 
   Future<void> submit(String product, {required bool restore}) async {
@@ -45,24 +75,36 @@ class MembershipApi {
     );
   }
 
-  Future<bool> verifyApple(
+  Future<String> purchaseAccount() async {
+    final response = await _client.get('/me/purchase-account');
+    return response.data['data']['appAccountToken'] as String;
+  }
+
+  Future<AppleConfirmation> verifyApple(
     String product,
-    String proof,
     String transactionId, {
     required bool restore,
+    String? accountToken,
   }) async {
     final response = await _client.post(
       restore ? '/restore' : '/purchase',
       data: {
         'productNo': product,
-        'payToken': proof,
+        'payToken': transactionId,
         'transactionId': transactionId,
+        'appAccountToken': ?accountToken,
       },
+      options: Options(validateStatus: (code) => code == 200 || code == 409),
     );
+    if (response.statusCode == 409) return AppleConfirmation.otherAccount;
     final data = response.data['data'];
-    return response.data['code'] == 0 &&
-        data is Map &&
-        data['fulfilledTransactionId'] == transactionId;
+    if (response.data['code'] == 0 && data is Map) {
+      if (data['subscriptionId'] is String &&
+          (data['subscriptionId'] as String).isNotEmpty) {
+        return AppleConfirmation.accepted;
+      }
+    }
+    return AppleConfirmation.pending;
   }
 
   void close() => _client.close(force: true);

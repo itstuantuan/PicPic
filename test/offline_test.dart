@@ -9,14 +9,21 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  test('100 个姿势各自引用可加载的离线素材', () async {
+  test('121 个姿势各自引用可加载的离线素材', () async {
     await Pose.load();
     await Pose.load();
-    expect(Pose.values.map((p) => p.id).toSet().length, 100);
-    expect(Pose.values.map((p) => p.asset).toSet().length, 100);
+    expect(Pose.values.map((p) => p.id).toSet().length, 121);
+    expect(Pose.values.map((p) => p.asset).toSet().length, 121);
     for (final pose in Pose.values) {
-      final bytes = await rootBundle.load(pose.asset);
-      expect(bytes.getUint32(0), 0x89504e47, reason: pose.id);
+      for (final asset in [pose.asset, ?pose.guideAsset]) {
+        final bytes = await rootBundle.load(asset);
+        if (asset.endsWith('.webp')) {
+          expect(bytes.getUint32(0), 0x52494646, reason: asset);
+          expect(bytes.getUint32(8), 0x57454250, reason: asset);
+        } else {
+          expect(bytes.getUint32(0), 0x89504e47, reason: asset);
+        }
+      }
     }
   });
   test('版本一数据库升级后收藏仍在，自定义骨架可重新加载', () async {

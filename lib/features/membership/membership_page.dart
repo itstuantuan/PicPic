@@ -20,7 +20,7 @@ class _MembershipPageState extends State<MembershipPage> {
   late final api = AppEnv.apiBaseUrl.isEmpty
       ? MembershipApi()
       : MembershipApi(
-          businessToken: account.session!.token,
+          businessToken: account.businessToken!,
           fixtureOwner: account.session!.uid,
           baseUrl: AppEnv.apiBaseUrl,
         );

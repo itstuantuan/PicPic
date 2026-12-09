@@ -1,4 +1,6 @@
 """Start isolated mock services and run the Flutter business client integration test."""
+from contextlib import ExitStack, contextmanager
+from uuid import uuid4
 import json
 import os
 from pathlib import Path
@@ -9,7 +11,28 @@ import time
 
 root = Path(__file__).resolve().parents[2]
 backend = Path(os.environ.get("VIITORCAM_GIN_DIR", root.parent / "ViitorCamBackendGin")).resolve()
-with tempfile.TemporaryDirectory() as work:
+@contextmanager
+def test_database():
+    name = "viitorcam_test_" + uuid4().hex
+    user = os.environ.get("VIITORCAM_TEST_MYSQL_USER", "root")
+    password = os.environ.get("VIITORCAM_TEST_MYSQL_PASSWORD", "")
+    sock = os.environ.get("VIITORCAM_TEST_MYSQL_SOCKET")
+    host = os.environ.get("VIITORCAM_TEST_MYSQL_HOST", "127.0.0.1")
+    port = int(os.environ.get("VIITORCAM_TEST_MYSQL_PORT", "3306"))
+    address = f"unix({sock})" if sock else f"tcp({host}:{port})"
+    options = ["--protocol=socket", "--socket", sock] if sock else [
+        "--protocol=tcp", "--host", host, "--port", str(port)]
+    def sql(statement):
+        subprocess.run(["mysql", *options, "--user", user, "--execute", statement],
+                       env=dict(os.environ, MYSQL_PWD=password), check=True)
+    sql(f"CREATE DATABASE {name}")
+    try:
+        yield f"{user}:{password}@{address}/{name}"
+    finally:
+        sql(f"DROP DATABASE {name}")
+
+
+with tempfile.TemporaryDirectory() as work, ExitStack() as databases:
     binary = Path(work) / "gin"
     subprocess.run(["go", "build", "-o", str(binary), "."], cwd=backend, check=True)
     def port():
@@ -20,7 +43,9 @@ with tempfile.TemporaryDirectory() as work:
     while pay == api:
         pay = port()
     config = json.loads((backend / "config.example.json").read_text())
-    config.update(listen=f"127.0.0.1:{api}", upstream=f"http://127.0.0.1:{pay}",
+    config.update(database=databases.enter_context(test_database()),
+                  mockDatabase=databases.enter_context(test_database()),
+                  listen=f"127.0.0.1:{api}", upstream=f"http://127.0.0.1:{pay}",
                   users={"fixture-alice": 1, "fixture-bob": 2})
     path = Path(work) / "config.json"
     path.write_text(json.dumps(config))

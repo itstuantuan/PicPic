@@ -16,13 +16,19 @@ class Pose {
     this.heightFraction,
     this.steps, {
     this.people = 1,
+    this.guideAsset,
+    this.guideBounds,
+    this.guideSize,
     this.svg,
   });
   final String id, category, title, asset;
   final int people;
   final double aspectRatio, heightFraction;
   final List<String> steps;
-  final String? svg;
+  final String? svg, guideAsset;
+  // Visible figure within the guide canvas, in source pixels.
+  final Rect? guideBounds;
+  final Size? guideSize;
   static final rigs = <String, Rig>{};
   static final duoRigs = <String, List<Rig>>{};
   bool get supportsGuidance => rigs.containsKey(id) || duoRigs.containsKey(id);
@@ -52,7 +58,7 @@ class Pose {
     '坐姿' => '长椅 · 台阶',
     '旅行' || '背影' => '公园 · 海滩',
     '自拍' || '人像' => '镜子 · 室内',
-    '情侣' || '双人' => '街道 · 公园',
+    '朋友' || '情侣' || '双人' => '街道 · 公园',
     _ => '街道 · 建筑',
   };
   String get difficulty => people == 2
@@ -65,6 +71,16 @@ class Pose {
             : category == '坐姿'
             ? '从侧前方取景，给膝盖和脚尖留出空间。'
             : '镜头保持平稳，先让双脚完整进入画面。');
+
+  static const cameraBalance = Pose(
+    'cameraBalance',
+    '站姿',
+    '活力俏皮',
+    'assets/camera/guide.png',
+    130 / 376,
+    376 / 585,
+    ['双臂自然交叉在胸前', '踮起脚尖，另一条腿轻轻抬起', '放松肩膀，头部轻轻侧倾'],
+  );
 
   static const crouch = Pose(
     'crouch',
@@ -283,7 +299,273 @@ class Pose {
     ['侧坐在台阶边缘，一只脚踩高一级', '另一条腿斜向前伸，脚踩低一级', '一手轻托脸侧，另一手在身旁撑稳'],
   );
 
+  static const formal = <Pose>[
+    Pose(
+      'formal-stand01',
+      '站姿',
+      '经典站姿',
+      'assets/formal_poses/stand01.webp',
+      524 / 1600,
+      .66,
+      ['站直，重心移到一条腿上。', '两只手轻轻叉在腰上。', '抬起下巴，看向镜头。'],
+      guideAsset: 'assets/formal_poses/stand01-guide.webp',
+      guideBounds: Rect.fromLTRB(172, 35, 399, 705),
+      guideSize: Size(552, 736),
+    ),
+    Pose(
+      'formal-stand02',
+      '站姿',
+      '气场全开',
+      'assets/formal_poses/stand02.webp',
+      463 / 1600,
+      .66,
+      ['重心压在一条腿上，胯轻轻往外推。', '一只手稳稳叉腰，手肘打开。', '另一条腿随意交叉到后面，脚尖点地。'],
+      guideAsset: 'assets/formal_poses/stand02-guide.webp',
+      guideBounds: Rect.fromLTRB(195, 18, 406, 724),
+      guideSize: Size(561, 748),
+    ),
+    Pose(
+      'formal-stand03',
+      '站姿',
+      '抱臂自信',
+      'assets/formal_poses/stand03.webp',
+      399 / 1600,
+      .66,
+      ['双臂松松地交叉在胸前。', '肩膀下沉，别耸着。', '一条腿轻轻交叉到另一条腿上。'],
+      guideAsset: 'assets/formal_poses/stand03-guide.webp',
+      guideBounds: Rect.fromLTRB(230, 35, 412, 773),
+      guideSize: Size(603, 804),
+    ),
+    Pose(
+      'formal-sit01',
+      '坐姿',
+      '台阶小坐',
+      'assets/formal_poses/sit01.webp',
+      668 / 1600,
+      .66,
+      ['坐在台阶或矮墙边上', '一侧膝盖抬起', '手臂搭在膝盖上'],
+      guideAsset: 'assets/formal_poses/sit01-guide.webp',
+      guideBounds: Rect.fromLTRB(116, 22, 351, 581),
+      guideSize: Size(447, 610),
+    ),
+    Pose(
+      'formal-sit02',
+      '坐姿',
+      '坐矮墙',
+      'assets/formal_poses/sit02.webp',
+      925 / 1600,
+      .66,
+      ['坐在矮墙上，双腿垂下', '双手扶在身旁的边沿', '向下看向一侧'],
+      guideAsset: 'assets/formal_poses/sit02-guide.webp',
+      guideBounds: Rect.fromLTRB(14, 29, 410, 538),
+      guideSize: Size(424, 578),
+    ),
+    Pose(
+      'formal-sit03',
+      '坐姿',
+      '侧坐',
+      'assets/formal_poses/sit03.webp',
+      1400 / 1479,
+      .66,
+      ['双腿并拢侧向一边坐', '一只手臂伸直撑地', '头歪向镜头'],
+      guideAsset: 'assets/formal_poses/sit03-guide.webp',
+      guideBounds: Rect.fromLTRB(0, 149, 549, 674),
+      guideSize: Size(558, 761),
+    ),
+    Pose(
+      'formal-sit04',
+      '坐姿',
+      '后仰撑坐',
+      'assets/formal_poses/sit04.webp',
+      1400 / 1371,
+      .66,
+      ['双手撑在身后', '双腿伸直', '仰脸晒晒太阳'],
+      guideAsset: 'assets/formal_poses/sit04-guide.webp',
+      guideBounds: Rect.fromLTRB(8, 75, 409, 495),
+      guideSize: Size(409, 558),
+    ),
+    Pose(
+      'formal-selfie01',
+      '自拍',
+      '柔美斜倾',
+      'assets/formal_poses/selfie01.webp',
+      818 / 1069,
+      .66,
+      ['伸直手臂举着手机，略高于眼睛。', '空着的手臂放松，沿身体自然垂下。', '下巴微收，直视镜头。'],
+      guideAsset: 'assets/formal_poses/selfie01-guide.webp',
+      guideBounds: Rect.fromLTRB(0, 66, 467, 744),
+      guideSize: Size(548, 744),
+    ),
+    Pose(
+      'formal-selfie04',
+      '自拍',
+      '比耶偷看',
+      'assets/formal_poses/selfie04.webp',
+      831 / 1002,
+      .66,
+      ['正对镜头站好，手机略高于眼睛举起。', '另一只手比出V字，横在脸旁。', '下巴微收，从手指中间看向镜头。'],
+      guideAsset: 'assets/formal_poses/selfie04-guide.webp',
+      guideBounds: Rect.fromLTRB(23, 36, 445, 634),
+      guideSize: Size(467, 634),
+    ),
+    Pose(
+      'formal-selfie02',
+      '自拍',
+      '手抚颈侧',
+      'assets/formal_poses/selfie02.webp',
+      672 / 1022,
+      .66,
+      ['抬起一只手，手指沿下颌和脖子轻轻放着。', '手腕放软，手指放松，微微分开。', '头往这只手那边转一点点。'],
+      guideAsset: 'assets/formal_poses/selfie02-guide.webp',
+      guideBounds: Rect.fromLTRB(29, 37, 431, 645),
+      guideSize: Size(475, 645),
+    ),
+    Pose(
+      'formal-selfie03',
+      '自拍',
+      '对镜自拍',
+      'assets/formal_poses/selfie03.webp',
+      672 / 1080,
+      .66,
+      ['把手机举到肩膀高度，屏幕朝向镜子。', '空着的手抬到嘴唇边。', '头微微歪一点，对着镜子笑。'],
+      guideAsset: 'assets/formal_poses/selfie03-guide.webp',
+      guideBounds: Rect.fromLTRB(78, 69, 466, 722),
+      guideSize: Size(532, 722),
+    ),
+    Pose(
+      'formal-travel01',
+      '旅行',
+      '张开双臂',
+      'assets/formal_poses/travel01.webp',
+      819 / 933,
+      .66,
+      ['背对镜头站立', '向风景张开双臂', '下巴抬向天空'],
+      guideAsset: 'assets/formal_poses/travel01-guide.webp',
+      guideBounds: Rect.fromLTRB(9, 38, 432, 540),
+      guideSize: Size(440, 587),
+    ),
+    Pose(
+      'formal-travel02',
+      '旅行',
+      '跟我走',
+      'assets/formal_poses/travel02.webp',
+      445 / 1016,
+      .66,
+      ['背对镜头往前走', '一只手向后伸向镜头', '回头瞥一眼'],
+      guideAsset: 'assets/formal_poses/travel02-guide.webp',
+      guideBounds: Rect.fromLTRB(125, 24, 363, 581),
+      guideSize: Size(463, 617),
+    ),
+    Pose(
+      'formal-travel03',
+      '旅行',
+      '按住帽子',
+      'assets/formal_poses/travel03.webp',
+      365 / 990,
+      .66,
+      ['一只手按住帽子', '迎着风慢慢走', '看向远处微笑'],
+      guideAsset: 'assets/formal_poses/travel03-guide.webp',
+      guideBounds: Rect.fromLTRB(129, 11, 316, 532),
+      guideSize: Size(409, 546),
+    ),
+    Pose(
+      'formal-travel04',
+      '旅行',
+      '阳台倚栏',
+      'assets/formal_poses/travel04.webp',
+      534 / 983,
+      .66,
+      ['背靠栏杆', '双手搭在身体两侧的栏杆上', '抬起下巴，面向镜头'],
+      guideAsset: 'assets/formal_poses/travel04-guide.webp',
+      guideBounds: Rect.fromLTRB(0, 26, 427, 524),
+      guideSize: Size(427, 569),
+    ),
+    Pose(
+      'formal-travel05',
+      '旅行',
+      '摄影师',
+      'assets/formal_poses/travel05.webp',
+      243 / 999,
+      .66,
+      ['把相机举到眼前', '手肘收紧', '一只脚向前迈'],
+      guideAsset: 'assets/formal_poses/travel05-guide.webp',
+      guideBounds: Rect.fromLTRB(217, 21, 380, 704),
+      guideSize: Size(568, 758),
+    ),
+    Pose(
+      'formal-friends05',
+      '朋友',
+      '闺蜜自拍',
+      'assets/formal_poses/friends05.webp',
+      763 / 825,
+      .66,
+      ['一人把手机举高', '头靠在一起', '另一人比个耶'],
+      guideAsset: 'assets/formal_poses/friends05-guide.webp',
+      guideBounds: Rect.fromLTRB(9, 32, 344, 446),
+      guideSize: Size(347, 471),
+      people: 2,
+    ),
+    Pose(
+      'formal-friends01',
+      '朋友',
+      '额头相抵',
+      'assets/formal_poses/friends01.webp',
+      289 / 979,
+      .66,
+      ['面对面站近', '额头轻轻抵在一起', '闭上眼睛，深呼吸'],
+      guideAsset: 'assets/formal_poses/friends01-guide.webp',
+      guideBounds: Rect.fromLTRB(131, 17, 286, 530),
+      guideSize: Size(409, 556),
+      people: 2,
+    ),
+    Pose(
+      'formal-friends02',
+      '朋友',
+      '背后抱',
+      'assets/formal_poses/friends02.webp',
+      331 / 983,
+      .66,
+      ['一人从背后抱住另一人', '下巴搁在对方肩上', '两人都低头微笑'],
+      guideAsset: 'assets/formal_poses/friends02-guide.webp',
+      guideBounds: Rect.fromLTRB(133, 25, 317, 570),
+      guideSize: Size(451, 613),
+      people: 2,
+    ),
+    Pose(
+      'formal-friends03',
+      '朋友',
+      '牵手走',
+      'assets/formal_poses/friends03.webp',
+      518 / 938,
+      .66,
+      ['朝镜头走来', '在中间牵着手', '看着对方，不看镜头'],
+      guideAsset: 'assets/formal_poses/friends03-guide.webp',
+      guideBounds: Rect.fromLTRB(25, 2, 265, 395),
+      guideSize: Size(308, 418),
+      people: 2,
+    ),
+    Pose(
+      'formal-friends04',
+      '朋友',
+      '带你走',
+      'assets/formal_poses/friends04.webp',
+      648 / 920,
+      .66,
+      ['一人牵着另一人的手往前走', '手臂在两人之间向后伸', '两人自然微笑'],
+      guideAsset: 'assets/formal_poses/friends04-guide.webp',
+      guideBounds: Rect.fromLTRB(41, 26, 315, 412),
+      guideSize: Size(345, 460),
+      people: 2,
+    ),
+  ];
+
+  static List<Pose> get selectable => [
+    ...formal,
+    ...values.where((pose) => pose.category == '自定义'),
+  ];
+
   static final values = <Pose>[
+    ...formal,
     crouch,
     stand,
     lookBack,
@@ -358,6 +640,7 @@ class Pose {
   }
 
   static Pose? find(String id) {
+    if (id == cameraBalance.id) return cameraBalance;
     for (final p in values) {
       if (p.id == id) return p;
     }

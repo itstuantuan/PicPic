@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,7 +7,48 @@ import 'package:viitor_cam/features/membership/membership_api.dart';
 
 void main() {
   test(
-    'Apple transaction requires matching fulfillment for purchase and restore',
+    'membership updates arrive over a single open HTTP connection',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final api = MembershipApi(
+        baseUrl: 'http://127.0.0.1:${server.port}',
+        businessToken: 'test',
+      );
+      final connected = Completer<HttpResponse>();
+      var requests = 0;
+      server.listen((r) async {
+        requests++;
+        expect(r.uri.path, '/me/membership/events');
+        expect(r.headers.value(HttpHeaders.authorizationHeader), 'Bearer test');
+        r.response.headers.set(
+          HttpHeaders.contentTypeHeader,
+          'text/event-stream',
+        );
+        r.response.bufferOutput = false;
+        r.response.write('data: {"active":false}\n\n');
+        await r.response.flush();
+        connected.complete(r.response);
+      });
+      final updates = StreamIterator(api.membershipEvents());
+      try {
+        expect(await updates.moveNext(), isTrue);
+        expect(updates.current['active'], isFalse);
+        final response = await connected.future;
+        response.write(': keepalive\n\ndata: {"active":true}\n\n');
+        await response.flush();
+        expect(await updates.moveNext(), isTrue);
+        expect(updates.current['active'], isTrue);
+        expect(requests, 1);
+        await response.close();
+      } finally {
+        api.close();
+        await updates.cancel();
+        await server.close(force: true);
+      }
+    },
+  );
+  test(
+    'submission returns billing acceptance independently of membership',
     () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final api = MembershipApi(
@@ -18,9 +60,11 @@ void main() {
         await server.close(force: true);
       });
       final responses = [
-        {'subscriptionId': 'created'},
+        {'pending': true},
         {'fulfilledTransactionId': 'another'},
-        {'fulfilledTransactionId': 'transaction'},
+        {'subscriptionId': 'created'},
+        {'expiredTransactionId': 'another'},
+        {'subscriptionId': 'restored'},
       ];
       final paths = <String>[];
       final bodies = <dynamic>[];
@@ -33,23 +77,28 @@ void main() {
         );
         await request.response.close();
       });
-      for (final expected in [false, false, true]) {
+      for (final expected in [false, false, true, false, true]) {
         expect(
-          await api.verifyApple(
-            'monthly',
-            'proof',
-            'transaction',
-            restore: expected,
-          ),
+          await api.verifyApple('monthly', 'transaction', restore: expected) ==
+              AppleConfirmation.accepted,
           expected,
         );
       }
-      expect(paths, ['/purchase', '/purchase', '/restore']);
-      expect(bodies.last, {
-        'productNo': 'monthly',
-        'payToken': 'proof',
-        'transactionId': 'transaction',
-      });
+      expect(paths, [
+        '/purchase',
+        '/purchase',
+        '/restore',
+        '/purchase',
+        '/restore',
+      ]);
+      expect(
+        bodies,
+        everyElement({
+          'productNo': 'monthly',
+          'payToken': 'transaction',
+          'transactionId': 'transaction',
+        }),
+      );
     },
   );
 }

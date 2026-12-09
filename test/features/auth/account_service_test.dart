@@ -109,6 +109,14 @@ void main() {
     expect(restored?.uid, '123');
     expect(restored?.token, 'test-token');
     expect(restored?.product, 'rtvt');
+    adapter.response = {
+      'status': 0,
+      'data': {'uid': 123, 'product': 'rtvt', 'platform': 'android'},
+    };
+    expect(await login.verifySession(restored!), same(restored));
+    expect(adapter.options.uri.path, '/account/check_token');
+    expect(adapter.options.headers['Authorization'], isNotEmpty);
+    expect(adapter.body['uuid'], 'device');
   });
 
   test('支持后端新增的 viitorcam 产品，签名头与请求体保持一致', () async {

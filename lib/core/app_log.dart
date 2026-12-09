@@ -6,6 +6,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../features/business_api.dart';
+import 'client_analytics.dart';
 
 class AppLog {
   static const _uploadEnabled = bool.fromEnvironment('DIAGNOSTICS_UPLOAD');
@@ -35,11 +36,16 @@ class AppLog {
     } catch (e) {
       error('diagnostics_open_failed', e);
     }
+    ClientAnalytics.start();
     event('app_start');
   }
 
-  static void event(String name, [String detail = '']) =>
-      _record('event', name, detail);
+  static void event(String name, [String detail = '']) {
+    _record('event', name, detail);
+    unawaited(
+      ClientAnalytics.send(name, {if (name == 'screen_view') 'route': detail}),
+    );
+  }
 
   static void error(String name, Object error) =>
       _record('error', name, error.runtimeType.toString());

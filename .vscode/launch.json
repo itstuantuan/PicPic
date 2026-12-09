@@ -18,6 +18,28 @@
       "toolArgs": ["--dart-define-from-file=env/development.local.json"]
     },
     {
+      "name": "ViiTorCam · iPhone 内购沙盒",
+      "type": "dart",
+      "request": "launch",
+      "program": "lib/main.dart",
+      "flutterMode": "debug",
+      "toolArgs": [
+        "--dart-define-from-file=env/development.local.json",
+        "--dart-define=APPLE_STORE_ONLY=true"
+      ]
+    },
+    {
+      "name": "ViiTorCam · iPhone 内购验单",
+      "type": "dart",
+      "request": "launch",
+      "program": "lib/main.dart",
+      "flutterMode": "debug",
+      "toolArgs": [
+        "--dart-define-from-file=env/development.local.json",
+        "--dart-define=APPLE_SUBSCRIPTIONS=true"
+      ]
+    },
+    {
       "name": "ViiTorCam · 真机 Release",
       "type": "dart",
       "request": "launch",

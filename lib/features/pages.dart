@@ -1,28 +1,24 @@
-import '../core/app_log.dart';
-
+import 'confirmation_dialog.dart';
 import 'dart:io';
+import 'dart:convert';
+
+import 'onboarding.dart' as intro;
+import 'auth/account_service.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+
+import 'auth/agreement_link.dart';
 
 import 'membership/membership_page.dart';
 import 'catalog.dart';
 import 'notebook.dart';
 
-const categories = [
-  '全部',
-  '站姿',
-  '坐姿',
-  '自拍',
-  '背影',
-  '情侣',
-  '双人',
-  '行走',
-  '旅行',
-  '街拍',
-  '人像',
-];
+const categories = ['全部', '站姿', '坐姿', '自拍', '旅行', '朋友'];
 const inset = EdgeInsets.fromLTRB(16, 8, 16, 24);
 const cardColor = Color(0xff272726);
 Widget heading(String s) => Padding(
@@ -100,101 +96,218 @@ List<Pose> used(NotebookData data, {bool popular = false}) {
       .toList();
 }
 
-class HomePage extends ConsumerWidget {
+class HomePage extends ConsumerStatefulWidget {
   const HomePage({super.key});
+
   @override
-  Widget build(BuildContext c, WidgetRef ref) {
-    final data = ref.watch(notebookProvider).asData?.value;
+  ConsumerState<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends ConsumerState<HomePage> {
+  static const ink = Color(0xff5a1423);
+  String filter = '全部';
+  final scroll = ScrollController();
+  final bannerSection = GlobalKey();
+
+  @override
+  void dispose() {
+    scroll.dispose();
+    super.dispose();
+  }
+
+  void selectFilter(String label) {
+    if (label == filter) return;
+    final height = bannerSection.currentContext?.size?.height;
+    if (height != null && scroll.offset > height) scroll.jumpTo(height);
+    setState(() => filter = label);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.watch(notebookProvider.notifier);
+    const catalog = Pose.formal;
+    const filters = categories;
+    final poses = catalog
+        .where((p) => filter == '全部' || p.category == filter)
+        .toList();
     return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'PicPic',
-          style: TextStyle(
-            fontFamily: 'Georgia',
-            fontSize: 32,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        actions: [
-          IconButton(
-            tooltip: '设置',
-            onPressed: () => c.push('/settings'),
-            icon: const Icon(Icons.tune),
-          ),
-          IconButton(
-            tooltip: '个人中心',
-            onPressed: () => c.go('/me'),
-            icon: const Icon(Icons.account_circle_outlined),
-          ),
-        ],
-      ),
-      body: ListView(
-        padding: inset,
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(24),
-            child: Stack(
-              alignment: Alignment.bottomLeft,
-              children: [
-                Image.asset(
-                  'assets/street.jpg',
-                  width: double.infinity,
-                  height: 290,
-                  fit: BoxFit.cover,
-                  alignment: const Alignment(0, .35),
+      backgroundColor: const Color(0xfffdf6ef),
+      body: SafeArea(
+        bottom: false,
+        child: CustomScrollView(
+          controller: scroll,
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                key: bannerSection,
+                padding: const EdgeInsets.symmetric(horizontal: 23),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      height: 40,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: SvgPicture.asset(
+                          'assets/home_wordmark.svg',
+                          width: 135.775,
+                          height: 28,
+                          semanticsLabel: 'ViiTor Cam',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.sizeOf(context).height * .26,
+                      ),
+                      child: AspectRatio(
+                        aspectRatio: 344 / 190,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(18),
+                          child: Image.asset(
+                            'assets/home_banner.png',
+                            fit: BoxFit.cover,
+                            semanticLabel: '本期热门姿势',
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                  ],
                 ),
-                Padding(
-                  padding: const EdgeInsets.all(18),
-                  child: FilledButton.icon(
-                    onPressed: () => c.push('/camera/crouch'),
-                    icon: const Icon(Icons.camera_alt_outlined),
-                    label: const Text('开始拍摄'),
+              ),
+            ),
+            PinnedHeaderSliver(
+              child: ColoredBox(
+                color: intro.paper,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 23),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        '发现姿势',
+                        style: TextStyle(
+                          color: ink,
+                          fontSize: 16,
+                          height: 20 / 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      SizedBox(
+                        height: 30,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: filters.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 8),
+                          itemBuilder: (_, index) {
+                            final label = filters.elementAt(index);
+                            final active = label == filter;
+                            return Semantics(
+                              selected: active,
+                              child: TextButton(
+                                style: TextButton.styleFrom(
+                                  minimumSize: const Size(56, 30),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                  ),
+                                  foregroundColor: active ? Colors.white : ink,
+                                  backgroundColor: active
+                                      ? ink
+                                      : const Color(0xfff2ece8),
+                                ),
+                                onPressed: () => selectFilter(label),
+                                child: Text(
+                                  label,
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
                   ),
                 ),
-              ],
+              ),
             ),
-          ),
-          heading('今日推荐'),
-          strip([Pose.crouch, Pose.anns12, Pose.walk, Pose.stand, Pose.anns07]),
-          heading('按场景找姿势'),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final s in ['街道', '长椅', '公园', '室内', '台阶', '海滩'])
-                ActionChip(
-                  label: Text(s),
-                  onPressed: () =>
-                      c.push('/browse?filter=${Uri.encodeComponent(s)}'),
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(
+                23,
+                0,
+                23,
+                76 + MediaQuery.viewPaddingOf(context).bottom,
+              ),
+              sliver: SliverGrid.builder(
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  crossAxisSpacing: 20,
+                  mainAxisSpacing: 20,
+                  childAspectRatio: 162 / 220,
                 ),
-            ],
-          ),
-          if (data != null && data.uses.isNotEmpty) ...[
-            heading('最近使用'),
-            strip(used(data).take(8).toList()),
-            heading('本机热门'),
-            strip(used(data, popular: true).take(6).toList()),
+                itemCount: poses.length,
+                itemBuilder: (_, index) {
+                  final pose = poses[index];
+                  return Material(
+                    color: const Color(0xfff0e1d6),
+                    borderRadius: BorderRadius.circular(20),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => context.push('/pose/${pose.id}'),
+                      child: Ink(
+                        decoration: BoxDecoration(
+                          image: DecorationImage(
+                            image: ResizeImage(
+                              AssetImage(pose.asset),
+                              width: 512,
+                            ),
+                            fit: BoxFit.cover,
+                            alignment: pose.id == 'formal-friends05'
+                                ? Alignment.centerLeft
+                                : Alignment.center,
+                          ),
+                        ),
+                        child: Align(
+                          alignment: Alignment.bottomLeft,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 0, 12, 9),
+                            child: Text(
+                              pose.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: ink,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
           ],
-          entry(Icons.event_note, '拍摄计划', () => c.push('/plans')),
-          entry(
-            Icons.add_photo_alternate_outlined,
-            '自定义姿势',
-            () => c.push('/custom'),
-          ),
-        ],
+        ),
       ),
     );
   }
 }
 
-class LibraryPage extends ConsumerStatefulWidget {
-  const LibraryPage({super.key, this.initial = '全部', this.standalone = false});
+class BrowsePage extends ConsumerStatefulWidget {
+  const BrowsePage({super.key, required this.initial});
   final String initial;
-  final bool standalone;
   @override
-  ConsumerState<LibraryPage> createState() => _LibraryState();
+  ConsumerState<BrowsePage> createState() => _BrowseState();
 }
 
-class _LibraryState extends ConsumerState<LibraryPage> {
+class _BrowseState extends ConsumerState<BrowsePage> {
   late String filter = widget.initial;
   String query = '';
   bool popular = false;
@@ -205,12 +318,15 @@ class _LibraryState extends ConsumerState<LibraryPage> {
       for (final r in data?.uses ?? <Map<String, Object?>>[])
         r['id']: r['count'] as int,
     };
-    final list = Pose.values.where((p) {
+    final catalog = {'收藏', '最近'}.contains(filter)
+        ? Pose.values
+        : Pose.selectable;
+    final list = catalog.where((p) {
       final matches = switch (filter) {
         '全部' => true,
         '收藏' => data?.favorites.contains(p.id) ?? false,
         '最近' => counts.containsKey(p.id),
-        _ => p.category == filter || p.scene.contains(filter),
+        _ => p.category == filter,
       };
       return matches &&
           [
@@ -228,7 +344,7 @@ class _LibraryState extends ConsumerState<LibraryPage> {
     }
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.standalone ? widget.initial : '姿势库'),
+        title: Text(widget.initial),
         actions: [
           IconButton(
             tooltip: '按本机使用次数排序',
@@ -291,65 +407,131 @@ class _LibraryState extends ConsumerState<LibraryPage> {
   }
 }
 
-class PoseDetail extends ConsumerWidget {
+class PoseDetail extends StatelessWidget {
   const PoseDetail(this.p, {super.key});
   final Pose p;
+
   @override
-  Widget build(BuildContext c, WidgetRef ref) {
-    final saved =
-        ref.watch(notebookProvider).asData?.value.favorites.contains(p.id) ??
-        false;
+  Widget build(BuildContext c) {
+    const brand = Color(0xff5b1423);
     return Scaffold(
+      backgroundColor: intro.paper,
       appBar: AppBar(
-        title: Text(p.category),
-        actions: [
-          IconButton(
-            tooltip: saved ? '取消收藏' : '收藏',
-            onPressed: () async {
-              try {
-                await ref.read(notebookProvider.notifier).favorite(p.id);
-              } catch (_) {
-                if (c.mounted) {
-                  ScaffoldMessenger.of(
-                    c,
-                  ).showSnackBar(const SnackBar(content: Text('收藏更新失败，请重试')));
-                }
-              }
-            },
-            icon: Icon(saved ? Icons.favorite : Icons.favorite_border),
-          ),
-        ],
-      ),
-      body: ListView(
-        padding: inset,
-        children: [
-          surface(
-            Padding(
-              padding: const EdgeInsets.all(20),
-              child: PoseImage(p, height: 290),
+        systemOverlayStyle: SystemUiOverlayStyle.dark,
+        backgroundColor: intro.paper,
+        surfaceTintColor: Colors.transparent,
+        toolbarHeight: 60,
+        leadingWidth: 76,
+        leading: Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: IconButton(
+            tooltip: '关闭',
+            onPressed: () => c.pop(),
+            icon: SvgPicture.asset(
+              'assets/camera/close.svg',
+              width: 24,
+              colorFilter: const ColorFilter.mode(brand, BlendMode.srcIn),
             ),
           ),
-          heading(p.title),
-          Text('${p.people} 人   ·   ${p.difficulty}   ·   ${p.scene}'),
-          heading('动作指导'),
-          for (final (i, s) in p.steps.indexed)
-            ListTile(dense: true, leading: Text('${i + 1}'), title: Text(s)),
-          heading('拍摄角度'),
-          Text(p.advice),
-          TextButton.icon(
-            onPressed: () => c.push('/plans/new?pose=${p.id}'),
-            icon: const Icon(Icons.playlist_add),
-            label: const Text('用此姿势新建计划'),
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(23, 14, 23, 20),
+        children: [
+          Center(
+            child: SizedBox(
+              width: 250.364,
+              child: AspectRatio(
+                aspectRatio: 250.364 / 340,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(22.667),
+                  child: p.svg == null && p.asset.endsWith('.webp')
+                      ? Image.asset(p.asset, fit: BoxFit.cover)
+                      : PoseImage(p),
+                ),
+              ),
+            ),
           ),
+          const SizedBox(height: 32),
+          Text(
+            p.title,
+            style: const TextStyle(
+              color: brand,
+              fontSize: 20,
+              height: 1.2,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            p.id == 'formal-stand01' ? '光落在肩线，站姿自然舒展。' : p.advice,
+            style: const TextStyle(
+              color: Color(0xff79696c),
+              fontSize: 14,
+              height: 1.5,
+            ),
+          ),
+          const SizedBox(height: 14),
+          const Divider(height: 1, thickness: 1, color: Color(0xffe8dcd7)),
+          const SizedBox(height: 14),
+          for (final (i, step) in p.steps.indexed) ...[
+            if (i > 0) const SizedBox(height: 10),
+            Row(
+              children: [
+                Container(
+                  width: 26,
+                  height: 26,
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Color(0xfff3edeb),
+                  ),
+                  child: Text(
+                    (i + 1).toString().padLeft(2, '0'),
+                    style: const TextStyle(
+                      color: intro.ink,
+                      fontSize: 11,
+                      height: 18 / 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    step,
+                    style: const TextStyle(
+                      color: intro.ink,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
       bottomNavigationBar: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: FilledButton.icon(
+          padding: const EdgeInsets.fromLTRB(23, 8, 23, 20),
+          child: FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: brand,
+              foregroundColor: Colors.white,
+              minimumSize: const Size.fromHeight(52),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(24),
+              ),
+              textStyle: const TextStyle(
+                fontSize: 16,
+                height: 1.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
             onPressed: () => c.push('/camera/${p.id}'),
-            icon: const Icon(Icons.camera_alt),
-            label: const Text('开始拍摄'),
+            child: const Text('试试这个姿势'),
           ),
         ),
       ),
@@ -374,8 +556,337 @@ class CreatePage extends StatelessWidget {
   );
 }
 
-class ProfilePage extends ConsumerWidget {
+Future<bool?> confirmLogout(
+  BuildContext context, {
+  bool english = false,
+  bool cancelAccount = false,
+}) {
+  String tr(String zh, String en) => english ? en : zh;
+  return showConfirmationDialog(
+    context,
+    title: cancelAccount
+        ? tr('是否注销账号？', 'Cancel this account?')
+        : tr('确定要退出当前账号吗？', 'Sign out of this account?'),
+    cancelLabel: tr('取消', 'Cancel'),
+    confirmLabel: tr('确定', cancelAccount ? 'Confirm' : 'Sign out'),
+  );
+}
+
+String maskedProfilePhone(String? value) {
+  final compact = (value ?? '').replaceAll(RegExp(r'[\s-]'), '');
+  final phone = compact.replaceFirst(RegExp(r'^(?:\+86|0086|86)(?=1\d{10}$)'), '');
+  if (phone.length < 7) return '';
+  return phone.replaceRange(3, phone.length - 4, '  • • • •  ');
+}
+
+class ProfilePage extends ConsumerStatefulWidget {
   const ProfilePage({super.key});
+  @override
+  ConsumerState<ProfilePage> createState() => _ProfileState();
+}
+
+class _ProfileState extends ConsumerState<ProfilePage> {
+  late final packageInfo = PackageInfo.fromPlatform();
+  bool english = false;
+  @override
+  void initState() {
+    super.initState();
+    intro.onboardingStorage.read(key: 'profile.language').then((v) {
+      if (mounted) setState(() => english = v == 'en');
+    }, onError: (_) {});
+  }
+
+  String tr(String zh, String en) => english ? en : zh;
+  Future<void> openAgreement(String url) async {
+    if (!await launchAgreement(url) && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            tr('无法打开链接，请稍后重试', 'Unable to open the link. Please try again.'),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> logout({bool cancelAccount = false}) async {
+    if (await confirmLogout(
+              context,
+              english: english,
+              cancelAccount: cancelAccount,
+            ) ==
+            true &&
+        mounted) {
+      ref.read(logoutProvider)?.call();
+    }
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    const labelStyle = TextStyle(
+      color: Color(0xff5a1423),
+      fontSize: 14,
+      height: 22 / 14,
+      fontWeight: FontWeight.w600,
+    );
+    Widget group(
+      List<Widget> children, {
+      Color color = const Color(0xfff4e6e0),
+    }) => Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Material(
+        color: color,
+        borderRadius: BorderRadius.circular(18),
+        clipBehavior: Clip.antiAlias,
+        child: Column(children: children),
+      ),
+    );
+    Widget row(
+      String label,
+      VoidCallback? onTap, {
+      Widget? trailing,
+      String? caption,
+      bool divider = false,
+    }) => InkWell(
+      onTap: onTap,
+      child: SizedBox(
+        height: caption == null ? 52 : 64,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              border: divider
+                  ? const Border(bottom: BorderSide(color: Color(0x335a1423)))
+                  : null,
+            ),
+            child: Row(
+              children: [
+                if (caption != null) ...[
+                  SvgPicture.asset(
+                    'assets/onboarding/profile-sparkles.svg',
+                    width: 23,
+                  ),
+                  const SizedBox(width: 12),
+                ],
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(label, style: labelStyle),
+                      if (caption != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          caption,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            height: 1.5,
+                            color: Color(0xff79696c),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                trailing ??
+                    SvgPicture.asset(
+                      'assets/onboarding/profile-chevron.svg',
+                      width: 18,
+                    ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    return Theme(
+      data: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: intro.ink)),
+      child: Scaffold(
+        backgroundColor: intro.paper,
+        body: SafeArea(
+          bottom: false,
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(
+              23,
+              6,
+              23,
+              24 + MediaQuery.paddingOf(c).bottom,
+            ),
+            children: [
+              group([
+                row(
+                  tr('我的拍照方案', 'My photo plan'),
+                  () => c.push('/my-photo-plan'),
+                  caption: tr('发现适合自己的拍照方式', 'Find your photography style'),
+                ),
+              ], color: const Color(0xfff3edeb)),
+              group([
+                row(
+                  tr('隐私政策', 'Privacy policy'),
+                  () => openAgreement(loginPrivacyUrl),
+                  divider: true,
+                ),
+                row(
+                  tr('用户协议', 'Terms of service'),
+                  () => openAgreement(loginTermsUrl),
+                ),
+              ]),
+              group([
+                row(
+                  tr('账号信息', 'Account'),
+                  null,
+                  divider: ref.watch(logoutProvider) != null,
+                  trailing: Text(
+                    maskedProfilePhone(account.session?.phone),
+                    style: const TextStyle(
+                      color: Color(0xff79696c),
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+                if (ref.watch(logoutProvider) != null) ...[
+                  row(
+                    tr('退出登录', 'Sign out'),
+                    logout,
+                    divider: true,
+                    trailing: SvgPicture.asset(
+                      'assets/onboarding/profile-logout.svg',
+                      width: 16,
+                    ),
+                  ),
+                  row(
+                    tr('注销账号', 'Cancel account'),
+                    () => logout(cancelAccount: true),
+                  ),
+                ],
+              ]),
+              FutureBuilder<PackageInfo>(
+                future: packageInfo,
+                builder: (context, snapshot) {
+                  final version = snapshot.data?.version;
+                  final uid = account.session?.uid;
+                  final fields = [
+                    if (version != null && version.isNotEmpty)
+                      "${tr('版本号', 'Version')} $version",
+                    if (uid != null && uid.isNotEmpty)
+                      "${tr('用户 ID', 'User ID')} $uid",
+                  ];
+                  return Text(
+                    fields.join('  ·  '),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      height: 1.5,
+                      color: intro.ink,
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class SavedPhotoPlanPage extends StatefulWidget {
+  const SavedPhotoPlanPage({super.key});
+  @override
+  State<SavedPhotoPlanPage> createState() => _SavedPlanState();
+}
+
+class _SavedPlanState extends State<SavedPhotoPlanPage> {
+  late final profile = intro.onboardingStorage
+      .read(key: intro.profileKey)
+      .then((v) => v == null ? null : jsonDecode(v) as Map<String, dynamic>);
+  @override
+  Widget build(BuildContext c) => Scaffold(
+    backgroundColor: intro.paper,
+    appBar: AppBar(
+      systemOverlayStyle: SystemUiOverlayStyle.dark,
+      backgroundColor: intro.paper,
+      surfaceTintColor: Colors.transparent,
+      foregroundColor: intro.ink,
+      toolbarHeight: 56,
+      leadingWidth: 76,
+      leading: Center(
+        child: IconButton(
+          tooltip: MaterialLocalizations.of(c).backButtonTooltip,
+          onPressed: () => Navigator.of(c).maybePop(),
+          icon: SvgPicture.asset('assets/onboarding/back.svg', width: 24),
+        ),
+      ),
+      title: const Text(
+        '我的拍照方案',
+        style: TextStyle(
+          color: intro.ink,
+          fontSize: 18,
+          height: 24 / 18,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      centerTitle: true,
+    ),
+    body: FutureBuilder(
+      future: profile,
+      builder: (c, state) {
+        if (state.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final plan = state.data;
+        if (plan == null) {
+          return Center(
+            child: FilledButton(
+              onPressed: () => Navigator.of(c).pushReplacement(
+                MaterialPageRoute<void>(
+                  builder: (ctx) =>
+                      intro.Onboarding(onFinished: () => Navigator.pop(ctx)),
+                ),
+              ),
+              child: const Text('生成我的拍照方案'),
+            ),
+          );
+        }
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(23, 10, 23, 16),
+          children: [
+            intro.PhotoPlanCard(
+              scene: plan['scene'] as String,
+              styles: List<String>.from(plan['styles']),
+              pains: List<String>.from(plan['focus']),
+            ),
+          ],
+        );
+      },
+    ),
+    bottomNavigationBar: SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(23, 8, 23, 20),
+        child: FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xff5b1423),
+            foregroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
+            ),
+            textStyle: const TextStyle(
+              fontSize: 16,
+              height: 1.5,
+              fontWeight: FontWeight.w500,
+            ),
+            minimumSize: const Size.fromHeight(52),
+          ),
+          onPressed: () => c.push('/camera/${Pose.formal.first.id}'),
+          child: const Text('试试这些姿势'),
+        ),
+      ),
+    ),
+  );
+}
+
+class ProfileToolsPage extends ConsumerWidget {
+  const ProfileToolsPage({super.key});
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final data = ref.watch(notebookProvider).asData?.value;
@@ -388,7 +899,6 @@ class ProfilePage extends ConsumerWidget {
             leading: const CircleAvatar(child: Icon(Icons.person_outline)),
             title: Text(data?.name ?? '摄影爱好者'),
             subtitle: const Text('本机资料'),
-            onTap: () => c.push('/settings'),
           ),
           entry(
             Icons.favorite_border,
@@ -419,149 +929,10 @@ class ProfilePage extends ConsumerWidget {
                 ),
               ),
             ),
-          entry(Icons.settings_outlined, '设置', () => c.push('/settings')),
         ],
       ),
     );
   }
-}
-
-class SettingsPage extends ConsumerWidget {
-  const SettingsPage({super.key});
-  @override
-  Widget build(BuildContext c, WidgetRef ref) => Scaffold(
-    appBar: AppBar(title: const Text('设置')),
-    body: ListView(
-      children: [
-        entry(Icons.edit_outlined, '编辑本机昵称', () async {
-          String name = ref.read(notebookProvider).asData?.value.name ?? '';
-          final value = await showDialog<String>(
-            context: c,
-            builder: (ctx) => AlertDialog(
-              title: const Text('本机昵称'),
-              content: TextFormField(
-                initialValue: name,
-                maxLength: 24,
-                onChanged: (s) => name = s,
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('取消'),
-                ),
-                FilledButton(
-                  onPressed: () {
-                    if (name.trim().isNotEmpty) Navigator.pop(ctx, name.trim());
-                  },
-                  child: const Text('保存'),
-                ),
-              ],
-            ),
-          );
-          if (value != null && c.mounted) {
-            await ref.read(notebookProvider.notifier).rename(value);
-          }
-        }),
-        entry(Icons.receipt_long_outlined, '本机诊断日志', () async {
-          late final Future<List<Map<String, Object?>>> rows = AppLog.recent();
-          await showDialog<void>(
-            context: c,
-            builder: (ctx) => AlertDialog(
-              title: const Text('最近 100 条诊断记录'),
-              content: SizedBox(
-                width: double.maxFinite,
-                child: FutureBuilder(
-                  future: rows,
-                  builder: (_, snapshot) {
-                    if (snapshot.hasError) return const Text('无法读取诊断记录');
-                    final items = snapshot.data;
-                    if (items == null) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-                    if (items.isEmpty) return const Text('暂无记录');
-                    return ListView.builder(
-                      shrinkWrap: true,
-                      itemCount: items.length,
-                      itemBuilder: (_, i) {
-                        final row = items[i];
-                        return ListTile(
-                          title: Text('${row['name']} ${row['detail']}'),
-                          subtitle: Text('${row['time']} · ${row['level']}'),
-                        );
-                      },
-                    );
-                  },
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('关闭'),
-                ),
-              ],
-            ),
-          );
-        }),
-        if (ref.watch(logoutProvider) != null)
-          entry(Icons.logout, '退出登录', ref.read(logoutProvider)!),
-        if (ref.watch(logoutProvider) != null)
-          entry(Icons.person_remove_outlined, '注销账号', () async {
-            final api = ref.read(businessProvider);
-            if (api == null) {
-              ScaffoldMessenger.of(c)
-                  .showSnackBar(const SnackBar(content: Text('账号注销服务尚未配置')));
-              return;
-            }
-            final confirmed = await showDialog<bool>(
-              context: c,
-              builder: (d) => AlertDialog(
-                title: const Text('确认注销账号？'),
-                content: const Text('注销将清除账号业务数据。已在苹果开通的自动续订需要到苹果订阅设置中管理。'),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(d, false),
-                    child: const Text('取消'),
-                  ),
-                  TextButton(
-                    onPressed: () => Navigator.pop(d, true),
-                    child: const Text('确认注销'),
-                  ),
-                ],
-              ),
-            );
-            if (confirmed != true || !c.mounted) return;
-            try {
-              final notebook = ref.read(notebookProvider.notifier);
-              final logout = ref.read(logoutProvider);
-              await api.deleteAccount();
-              try {
-                await notebook.clearAccountData();
-              } finally {
-                logout?.call();
-              }
-            } catch (_) {
-              if (c.mounted) {
-                ScaffoldMessenger.of(c).showSnackBar(
-                  const SnackBar(content: Text('注销未完成，请确认账号服务已开通或稍后重试')),
-                );
-              }
-            }
-          }),
-        const ExpansionTile(
-          title: Text('隐私与数据'),
-          children: [
-            ListTile(
-              title: Text('计划和使用记录保存在本机。配置业务服务后，收藏按账号同步。相机照片仅在你选择保存时写入系统相册。'),
-            ),
-          ],
-        ),
-        const ExpansionTile(
-          title: Text('使用说明'),
-          children: [ListTile(title: Text('在安全的位置模仿姿势。按设备能力选择动作，拍摄他人前请征得同意。'))],
-        ),
-      ],
-    ),
-  );
 }
 
 class PlansPage extends ConsumerWidget {
@@ -618,7 +989,7 @@ class _NewPlanPageState extends ConsumerState<NewPlanPage> {
           onChanged: (s) => location = s.trim(),
         ),
         heading('选择姿势'),
-        for (final p in Pose.values)
+        for (final p in Pose.selectable)
           CheckboxListTile(
             value: selected.contains(p.id),
             onChanged: (v) => setState(() {

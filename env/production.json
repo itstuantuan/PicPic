@@ -1,4 +1,5 @@
 {
+  "CLIENT_LOG_SIGNATURE_KEY": "",
   "APP_ENV": "production",
   "API_BASE_URL": "",
   "API_PRODUCT": "ViiTorCam",

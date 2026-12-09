@@ -47,9 +47,9 @@ class StudioService {
     }
     if (!configured) throw const CloudIssue('云端服务尚未配置');
     if (AppEnv.apiBaseUrl.isNotEmpty) {
-      final session = account.session;
-      if (session == null) throw const CloudIssue('请先登录');
-      return session.token;
+      final token = account.businessToken;
+      if (token == null) throw const CloudIssue('请先登录');
+      return token;
     }
     try {
       final supabase = await (_init ??= Supabase.initialize(
