@@ -50,13 +50,19 @@ void main() {
         child: const MaterialApp(home: ProfilePage()),
       ),
     );
-    expect(find.bySemanticsLabel('升级会员'), findsNothing);
+    final upgrade = find.bySemanticsLabel('升级会员');
+    expect(upgrade, findsOneWidget);
     expect(
       find.image(const AssetImage('assets/onboarding/profile-membership.png')),
-      findsNothing,
+      findsOneWidget,
     );
+    await tester.tap(upgrade);
+    await tester.pumpAndSettle();
+    expect(find.text('会员订阅'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     final plan = tester.getRect(find.widgetWithText(InkWell, '我的拍照方案'));
-    expect(plan.top, 6);
+    expect(plan.top, 6 + 156 + 20);
     expect(plan.size, const Size(344, 64));
     final account = tester.getRect(find.widgetWithText(InkWell, '账号信息'));
     expect(account.top - plan.top, 208);

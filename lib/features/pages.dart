@@ -713,6 +713,28 @@ class _ProfileState extends ConsumerState<ProfilePage> {
               24 + MediaQuery.paddingOf(c).bottom,
             ),
             children: [
+              Semantics(
+                button: true,
+                label: tr('升级会员', 'Upgrade'),
+                child: GestureDetector(
+                  onTap: () => Navigator.of(c).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          enableGinMembership && !appleSubscriptionsEnabled
+                          ? const MembershipPage()
+                          : const AppleSubscriptionPage(),
+                    ),
+                  ),
+                  child: AspectRatio(
+                    aspectRatio: 344 / 156,
+                    child: Image.asset(
+                      'assets/onboarding/profile-membership.png',
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
               group([
                 row(
                   tr('我的拍照方案', 'My photo plan'),
