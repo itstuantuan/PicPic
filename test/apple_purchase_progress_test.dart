@@ -14,6 +14,8 @@ import 'package:viitor_cam/features/membership/membership_api.dart';
 
 class _Api extends Fake implements MembershipApi {
   _Api(this.token);
+  @override
+  bool get unauthorized => false;
   final String token;
   final queries = <bool>[];
   int reads = 0;
@@ -71,6 +73,9 @@ class _Store extends Fake implements InAppPurchase {
     rawPrice: 1,
     currencyCode: 'CNY',
   );
+  @override
+  Future<void> restorePurchases({String? applicationUserName}) async {}
+
   PurchaseParam? lastPurchase;
   bool duplicate = false;
   final finished = <String?>[];
@@ -332,6 +337,35 @@ void main() {
       await store.updates.close();
     },
   );
+  testWidgets('主动恢复时仅在所有可恢复订阅都属于其他账号时提示', (tester) async {
+    final entitlements = <SK2Transaction>[];
+    final store = _Store();
+    final api = _Api('owner');
+    final sub = AppleSubscriptions(
+      '',
+      membershipApi: api,
+      purchaseStore: store,
+      loadEntitlements: () async => entitlements,
+    );
+    await tester.pump();
+    for (final owner in ['other', 'owner']) {
+      entitlements.add(
+        SK2Transaction(
+          id: owner,
+          originalId: owner,
+          productId: 'monthly',
+          purchaseDate: '0',
+          appAccountToken: owner,
+        ),
+      );
+      await sub.start();
+      expect(sub.message.contains('其他 ViiTor Cam 账号'), owner == 'other');
+    }
+    sub.dispose();
+    await api.callbacks.close();
+    await store.updates.close();
+  });
+
   testWidgets(
     'old account transactions are ignored and failure is displayed from callback',
     (tester) async {
@@ -343,7 +377,12 @@ void main() {
         purchaseStore: store,
       );
       await tester.pump();
-      store.updates.add([_purchase('other'), _purchase(null)]);
+      final previous = sub.message;
+      store.updates.add([_purchase('other')]);
+      await tester.pump();
+      expect(sub.message, previous);
+      expect(store.finished, isEmpty);
+      store.updates.add([_purchase(null)]);
       await tester.pump();
       expect(api.queries, isEmpty);
       api.callbacks.add({'active': false, 'lastStatus': 6});

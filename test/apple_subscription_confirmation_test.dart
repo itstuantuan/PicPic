@@ -6,6 +6,30 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:viitor_cam/features/membership/membership_api.dart';
 
 void main() {
+  test('会员事件和状态同时返回 401 时只通知一次续签', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    var renewals = 0;
+    final api = MembershipApi(
+      baseUrl: 'http://127.0.0.1:${server.port}',
+      businessToken: 'expired',
+      onUnauthorized: () => renewals++,
+    );
+    addTearDown(() async {
+      api.close();
+      await server.close(force: true);
+    });
+    server.listen((r) {
+      r.response.statusCode = HttpStatus.unauthorized;
+      r.response.close();
+    });
+    await Future.wait([
+      expectLater(api.membershipEvents().drain<void>(), throwsException),
+      expectLater(api.status(), throwsException),
+    ]);
+    expect(renewals, 1);
+    expect(api.unauthorized, isTrue);
+  });
+
   test(
     'membership updates arrive over a single open HTTP connection',
     () async {

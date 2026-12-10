@@ -12,6 +12,7 @@ class MembershipApi {
   );
   MembershipApi({
     String? businessToken,
+    void Function()? onUnauthorized,
     String baseUrl = 'http://127.0.0.1:8180',
     this.fixtureOwner = 'local-alice',
   }) : _client = Dio(
@@ -21,8 +22,22 @@ class MembershipApi {
            receiveTimeout: const Duration(seconds: 10),
            headers: {'Authorization': 'Bearer ${businessToken ?? token}'},
          ),
-       );
+       ) {
+    _client.interceptors.add(
+      InterceptorsWrapper(
+        onError: (error, handler) {
+          if (error.response?.statusCode == 401 && !_unauthorized) {
+            _unauthorized = true;
+            onUnauthorized?.call();
+          }
+          handler.next(error);
+        },
+      ),
+    );
+  }
 
+  bool _unauthorized = false;
+  bool get unauthorized => _unauthorized;
   final String fixtureOwner;
   final Dio _client;
 

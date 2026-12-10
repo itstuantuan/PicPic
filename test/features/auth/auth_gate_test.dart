@@ -37,6 +37,21 @@ class _Account extends Fake implements AccountService {
   int resendSeconds(String phone) => 0;
 }
 
+class _RestoredAccount extends _Account {
+  _RestoredAccount({this.businessLifetime});
+  @override
+  final Duration? businessLifetime;
+  int exchanges = 0;
+  @override
+  Future<AccountSession?> restoreSession() =>
+      additionalLogin(LoginMethod.apple);
+  @override
+  Future<AccountSession?> verifySession(AccountSession value) async {
+    exchanges++;
+    return value;
+  }
+}
+
 class _SmsAccount extends _Account {
   int remaining = 0;
   @override
@@ -67,6 +82,63 @@ class _SmsAccount extends _Account {
 }
 
 void main() {
+  for (final (lifetime, interval) in [
+    (const Duration(days: 180), const Duration(days: 30)),
+    (const Duration(hours: 1), const Duration(minutes: 59, seconds: 30)),
+  ]) {
+    testWidgets('有效期 $lifetime 的会话每隔 $interval 续签', (tester) async {
+      final service = _RestoredAccount(businessLifetime: lifetime);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AuthGate(
+            service: service,
+            builder: (_, _) => const Text('主页'),
+          ),
+        ),
+      );
+      await tester.pump();
+      const second = Duration(seconds: 1);
+      for (var count = 1; count <= 2; count++) {
+        await tester.pump(interval - second);
+        expect(service.exchanges, count);
+        await tester.pump(second);
+        expect(service.exchanges, count + 1);
+      }
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('并发 401 只续签一次，新会话仍被拒绝则等待手动重试', (tester) async {
+    final service = _RestoredAccount();
+    late VoidCallback reject;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AuthGate(
+          service: service,
+          builder: (_, onUnauthorized) {
+            reject = onUnauthorized;
+            return const Text('订阅');
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final stale = reject;
+    stale();
+    stale();
+    await tester.pumpAndSettle();
+    expect(service.exchanges, 2);
+    stale();
+    reject();
+    await tester.pumpAndSettle();
+    expect(find.text('无法验证登录状态，点击重试'), findsOneWidget);
+    expect(service.exchanges, 2);
+    await tester.tap(find.text('无法验证登录状态，点击重试'));
+    await tester.pumpAndSettle();
+    expect(service.exchanges, 3);
+    expect(find.text('订阅'), findsOneWidget);
+  });
+
   testWidgets('手机号与验证码格式、出错提示及独立倒计时', (t) async {
     t.platformDispatcher.localeTestValue = const Locale('zh', 'CN');
     addTearDown(t.platformDispatcher.clearLocaleTestValue);
@@ -151,7 +223,10 @@ void main() {
     try {
       await tester.pumpWidget(
         MaterialApp(
-          home: AuthGate(service: _Account(), builder: (_) => const Text('主页')),
+          home: AuthGate(
+            service: _Account(),
+            builder: (_, _) => const Text('主页'),
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -180,7 +255,7 @@ void main() {
         MaterialApp(
           home: AuthGate(
             service: _Account(),
-            builder: (_) => const Text('已登录'),
+            builder: (_, _) => const Text('已登录'),
           ),
         ),
       );

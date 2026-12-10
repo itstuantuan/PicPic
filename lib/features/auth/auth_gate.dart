@@ -28,22 +28,59 @@ class AuthGate extends StatefulWidget {
   });
   final bool showOnboarding;
   final AccountService service;
-  final Widget Function(VoidCallback logout) builder;
+  final Widget Function(VoidCallback logout, VoidCallback unauthorized) builder;
 
   @override
   State<AuthGate> createState() => _AuthGateState();
 }
 
-class _AuthGateState extends State<AuthGate> {
+class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   late Future<AccountSession?> session;
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     session = restore();
   }
 
   bool profileSaved = false;
   Timer? renewal;
+  DateTime? renewAt;
+  DateTime? lastUnauthorizedRenewal;
+  bool sessionRejected = false;
+
+  void renew() {
+    renewal?.cancel();
+    renewAt = null;
+    setState(() {
+      session = restore();
+    });
+  }
+
+  void unauthorized(Future<AccountSession?> source) {
+    if (!mounted || source != session || loggingOut != null) return;
+    final now = DateTime.now();
+    final previous = lastUnauthorizedRenewal;
+    if (previous != null &&
+        now.difference(previous) < const Duration(minutes: 1)) {
+      renewal?.cancel();
+      renewAt = null;
+      setState(() => sessionRejected = true);
+      return;
+    }
+    lastUnauthorizedRenewal = now;
+    renew();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final deadline = renewAt;
+    if (state == AppLifecycleState.resumed &&
+        deadline != null &&
+        !DateTime.now().isBefore(deadline)) {
+      renew();
+    }
+  }
 
   Future<AccountSession?> restore() async {
     final restored = await widget.service.restoreSession();
@@ -52,16 +89,26 @@ class _AuthGateState extends State<AuthGate> {
 
   Future<AccountSession?> verify(AccountSession value) async {
     renewal?.cancel();
+    renewAt = null;
     final result = await widget.service.verifySession(value);
     final lifetime = widget.service.businessLifetime;
     if (mounted && result != null && lifetime != null) {
-      renewal = Timer(lifetime, () => setState(() => session = restore()));
+      const monthlyInterval = Duration(days: 30);
+      final beforeExpiry = lifetime > const Duration(minutes: 1)
+          ? lifetime - const Duration(seconds: 30)
+          : lifetime;
+      final delay = beforeExpiry < monthlyInterval
+          ? beforeExpiry
+          : monthlyInterval;
+      renewAt = DateTime.now().add(delay);
+      renewal = Timer(delay, renew);
     }
     return result;
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     renewal?.cancel();
     super.dispose();
   }
@@ -75,6 +122,8 @@ class _AuthGateState extends State<AuthGate> {
 
   Future<void> _logout() async {
     try {
+      renewAt = null;
+      lastUnauthorizedRenewal = null;
       await widget.service.logout();
       renewal?.cancel();
       if (mounted) {
@@ -97,11 +146,13 @@ class _AuthGateState extends State<AuthGate> {
       if (state.connectionState != ConnectionState.done) {
         return const Scaffold(body: Center(child: CircularProgressIndicator()));
       }
-      if (state.hasError) {
+      if (state.hasError || sessionRejected) {
         return Scaffold(
           body: Center(
             child: TextButton(
               onPressed: () => setState(() {
+                sessionRejected = false;
+                lastUnauthorizedRenewal = null;
                 session = restore();
               }),
               child: const Text('无法验证登录状态，点击重试'),
@@ -109,7 +160,13 @@ class _AuthGateState extends State<AuthGate> {
           ),
         );
       }
-      if (state.hasData) return widget.builder(logout);
+      if (state.hasData) {
+        final source = session;
+        return KeyedSubtree(
+          key: ObjectKey(source),
+          child: widget.builder(logout, () => unauthorized(source)),
+        );
+      }
       if (widget.showOnboarding && !profileSaved) {
         return OnboardingLoginFlow(
           service: widget.service,
@@ -428,20 +485,16 @@ class _LoginPageState extends State<_LoginPage> {
 
   @override
   Widget build(BuildContext context) {
-    Widget primaryLoginButton(String label) =>
-        FilledButton(
-          style: FilledButton.styleFrom(
-            minimumSize: const Size.fromHeight(56),
-            backgroundColor: ink,
-            foregroundColor: paper,
-            textStyle: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          onPressed: busy ? null : () => submit(),
-          child: Text(label),
-        );
+    Widget primaryLoginButton(String label) => FilledButton(
+      style: FilledButton.styleFrom(
+        minimumSize: const Size.fromHeight(56),
+        backgroundColor: ink,
+        foregroundColor: paper,
+        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+      ),
+      onPressed: busy ? null : () => submit(),
+      child: Text(label),
+    );
     const red = Color(0xffd84242);
     const fieldStyle = TextStyle(fontSize: 16, color: ink);
     Widget field(Widget child, {String? error, double height = 56}) => Column(

@@ -65,12 +65,13 @@ Future<void> main() async {
         child: AuthGate(
           service: account,
           showOnboarding: showIntro,
-          builder: (logout) {
+          builder: (logout, unauthorized) {
             final session = account.session!;
             return AccountWorkspace(
               key: ValueKey(session.uid),
               session: session,
               logout: logout,
+              unauthorized: unauthorized,
             );
           },
         ),
@@ -84,9 +85,10 @@ class AccountWorkspace extends StatefulWidget {
     super.key,
     required this.session,
     required this.logout,
+    required this.unauthorized,
   });
   final AccountSession session;
-  final VoidCallback logout;
+  final VoidCallback logout, unauthorized;
   @override
   State<AccountWorkspace> createState() => _AccountWorkspaceState();
 }
@@ -99,7 +101,10 @@ class _AccountWorkspaceState extends State<AccountWorkspace> {
   void initState() {
     super.initState();
     if (appleSubscriptionsEnabled) {
-      subscriptions = AppleSubscriptions(account.businessToken ?? '');
+      subscriptions = AppleSubscriptions(
+        account.businessToken ?? '',
+        onUnauthorized: widget.unauthorized,
+      );
     }
     ClientAnalytics.userId = widget.session.uid;
     AppLog.attach(api);

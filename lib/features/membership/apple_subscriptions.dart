@@ -27,7 +27,9 @@ class AppleSubscriptions extends ChangeNotifier {
   AppleSubscriptions(
     String token, {
     MembershipApi? membershipApi,
+    VoidCallback? onUnauthorized,
     InAppPurchase? purchaseStore,
+    this.loadEntitlements = SK2Transaction.currentEntitlements,
     this.loadUnfinished = SK2Transaction.unfinishedTransactions,
   }) : store = purchaseStore ?? InAppPurchase.instance,
        api = storeOnly
@@ -35,6 +37,7 @@ class AppleSubscriptions extends ChangeNotifier {
            : membershipApi ??
                  MembershipApi(
                    businessToken: token,
+                   onUnauthorized: onUnauthorized,
                    baseUrl: AppEnv.apiBaseUrl,
                  ) {
     listener = store.purchaseStream.listen(
@@ -55,6 +58,7 @@ class AppleSubscriptions extends ChangeNotifier {
   final MembershipApi? api;
   final InAppPurchase store;
   final Future<List<SK2Transaction>> Function() loadUnfinished;
+  final Future<List<SK2Transaction>> Function() loadEntitlements;
   late final StreamSubscription<List<PurchaseDetails>> listener;
   Future<void> queue = Future.value();
   Map<String, String> numbers = {};
@@ -114,12 +118,14 @@ class AppleSubscriptions extends ChangeNotifier {
       showSubscribe && !_paidProducts.containsValue(product);
 
   void listenForCallbacks() {
-    if (closed || events != null || api == null) return;
+    if (closed || events != null || api == null || api!.unauthorized) return;
     void disconnected() {
       if (closed) return;
       events = null;
       reconnect?.cancel();
-      reconnect = Timer(const Duration(seconds: 3), listenForCallbacks);
+      if (!api!.unauthorized) {
+        reconnect = Timer(const Duration(seconds: 3), listenForCallbacks);
+      }
     }
 
     events = api!.membershipEvents().listen(
@@ -372,8 +378,12 @@ class AppleSubscriptions extends ChangeNotifier {
               final transactions = await loadUnfinished();
               if (closed) return;
               final unfinishedIds = transactions.map((tx) => tx.id).toSet();
-              pending.removeWhere((id, p) =>
-                  p is SK2PurchaseDetails && isExpired(p) && !unfinishedIds.contains(id));
+              pending.removeWhere(
+                (id, p) =>
+                    p is SK2PurchaseDetails &&
+                    isExpired(p) &&
+                    !unfinishedIds.contains(id),
+              );
               for (final tx in transactions) {
                 if (!numbers.containsKey(tx.productId)) continue;
 
@@ -435,8 +445,28 @@ class AppleSubscriptions extends ChangeNotifier {
     try {
       if (product == null) {
         await store.restorePurchases();
+        if (closed) return;
+        final entitlements = storeOnly
+            ? <SK2Transaction>[]
+            : await loadEntitlements();
+        final subscriptions = entitlements.where(
+          (tx) => numbers.containsKey(tx.productId),
+        );
+        final onlyOtherAccounts =
+            subscriptions.isNotEmpty &&
+            subscriptions.every(
+              (tx) =>
+                  tx.appAccountToken != null &&
+                  tx.appAccountToken!.toLowerCase() != accountToken,
+            );
         purchasing = false;
-        report('已查询可恢复的购买。');
+        if (onlyOtherAccounts) {
+          report('可恢复的订阅关联了其他 ViiTor Cam 账号。请登录购买时使用的账号恢复订阅。');
+        } else if (_message == '等待 App Store 确认…') {
+          report('已查询可恢复的购买。');
+        } else if (!closed) {
+          notifyListeners();
+        }
       } else {
         if (!storeOnly) {
           final prefs = await SharedPreferences.getInstance();
@@ -485,16 +515,15 @@ class AppleSubscriptions extends ChangeNotifier {
 
   Future<void> process(PurchaseDetails p) async {
     if (closed) return;
-    if (p.status == PurchaseStatus.pending) {
-      report('交易等待 App Store 确认。');
-      return;
-    }
     final owner = p is SK2PurchaseDetails
         ? p.appAccountToken?.toLowerCase()
         : null;
     if (owner != null && accountToken != null && owner != accountToken) {
       pending.remove(p.purchaseID);
-      report('此苹果账号有其他 FApp 用户的待确认订阅，请切回原购买账号处理。');
+      return;
+    }
+    if (p.status == PurchaseStatus.pending) {
+      report('交易等待 App Store 确认。');
       return;
     }
     final matchesPurchase =
