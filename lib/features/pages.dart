@@ -14,7 +14,6 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import 'auth/agreement_link.dart';
 
-import 'membership/membership_page.dart';
 import 'catalog.dart';
 import 'notebook.dart';
 
@@ -699,28 +698,6 @@ class _ProfileState extends ConsumerState<ProfilePage> {
               24 + MediaQuery.paddingOf(c).bottom,
             ),
             children: [
-              Semantics(
-                button: true,
-                label: tr('升级会员', 'Upgrade'),
-                child: GestureDetector(
-                  onTap: () => Navigator.of(c).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) =>
-                          enableGinMembership && !appleSubscriptionsEnabled
-                          ? const MembershipPage()
-                          : const AppleSubscriptionPage(),
-                    ),
-                  ),
-                  child: AspectRatio(
-                    aspectRatio: 344 / 156,
-                    child: Image.asset(
-                      'assets/onboarding/profile-membership.png',
-                      fit: BoxFit.cover,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
               group([
                 row(
                   tr('我的拍照方案', 'My photo plan'),
@@ -888,21 +865,6 @@ class ProfileToolsPage extends ConsumerWidget {
           entry(Icons.collections_outlined, '我的照片', () => c.push('/photos')),
           entry(Icons.history, 'AI 生成历史', () => c.push('/ai/history')),
           entry(Icons.event_note, '拍摄计划', () => c.push('/plans')),
-          if (Platform.isIOS || enableGinMembership)
-            entry(
-              Icons.card_membership,
-              enableGinMembership && !appleSubscriptionsEnabled
-                  ? '会员联调'
-                  : '会员订阅',
-              () => Navigator.of(c).push(
-                MaterialPageRoute<void>(
-                  builder: (_) =>
-                      enableGinMembership && !appleSubscriptionsEnabled
-                      ? const MembershipPage()
-                      : const AppleSubscriptionPage(),
-                ),
-              ),
-            ),
         ],
       ),
     );

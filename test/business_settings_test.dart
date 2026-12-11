@@ -28,7 +28,7 @@ void main() {
     expect(maskedProfilePhone(null), isEmpty);
   });
 
-  testWidgets('个人中心隐藏账号入口并保留方案及协议', (tester) async {
+  testWidgets('个人中心隐藏会员和账号入口并保留方案及协议', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     var logouts = 0;
@@ -43,19 +43,13 @@ void main() {
         child: const MaterialApp(home: ProfilePage()),
       ),
     );
-    final upgrade = find.bySemanticsLabel('升级会员');
-    expect(upgrade, findsOneWidget);
+    expect(find.bySemanticsLabel('升级会员'), findsNothing);
     expect(
       find.image(const AssetImage('assets/onboarding/profile-membership.png')),
-      findsOneWidget,
+      findsNothing,
     );
-    await tester.tap(upgrade);
-    await tester.pumpAndSettle();
-    expect(find.text('会员订阅'), findsOneWidget);
-    await tester.pageBack();
-    await tester.pumpAndSettle();
     final plan = tester.getRect(find.widgetWithText(InkWell, '我的拍照方案'));
-    expect(plan.top, 6 + 156 + 20);
+    expect(plan.top, 6);
     expect(plan.size, const Size(344, 64));
     for (final label in ['账号信息', '退出登录', '注销账号', '用户 ID']) {
       expect(find.textContaining(label), findsNothing);
