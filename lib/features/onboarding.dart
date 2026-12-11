@@ -449,7 +449,7 @@ class _OnboardingState extends State<Onboarding> {
                           width: 56,
                           height: 56,
                           child: IconButton.filled(
-                            tooltip: page == 6 ? '保存方案并登录' : '下一步',
+                            tooltip: page == 6 ? '保存方案' : '下一步',
                             style: IconButton.styleFrom(
                               backgroundColor: page == 2 && pain.isEmpty
                                   ? const Color(0xffaa8285)

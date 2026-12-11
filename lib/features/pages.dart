@@ -609,18 +609,6 @@ class _ProfileState extends ConsumerState<ProfilePage> {
     }
   }
 
-  Future<void> logout({bool cancelAccount = false}) async {
-    if (await confirmLogout(
-              context,
-              english: english,
-              cancelAccount: cancelAccount,
-            ) ==
-            true &&
-        mounted) {
-      ref.read(logoutProvider)?.call();
-    }
-  }
-
   @override
   Widget build(BuildContext c) {
     const labelStyle = TextStyle(
@@ -644,7 +632,6 @@ class _ProfileState extends ConsumerState<ProfilePage> {
     Widget row(
       String label,
       VoidCallback? onTap, {
-      Widget? trailing,
       String? caption,
       bool divider = false,
     }) => InkWell(
@@ -688,11 +675,10 @@ class _ProfileState extends ConsumerState<ProfilePage> {
                     ],
                   ),
                 ),
-                trailing ??
-                    SvgPicture.asset(
-                      'assets/onboarding/profile-chevron.svg',
-                      width: 18,
-                    ),
+                SvgPicture.asset(
+                  'assets/onboarding/profile-chevron.svg',
+                  width: 18,
+                ),
               ],
             ),
           ),
@@ -753,48 +739,14 @@ class _ProfileState extends ConsumerState<ProfilePage> {
                   () => openAgreement(loginTermsUrl),
                 ),
               ]),
-              group([
-                row(
-                  tr('账号信息', 'Account'),
-                  null,
-                  divider: ref.watch(logoutProvider) != null,
-                  trailing: Text(
-                    maskedProfilePhone(account.session?.phone),
-                    style: const TextStyle(
-                      color: Color(0xff79696c),
-                      fontSize: 14,
-                    ),
-                  ),
-                ),
-                if (ref.watch(logoutProvider) != null) ...[
-                  row(
-                    tr('退出登录', 'Sign out'),
-                    logout,
-                    divider: true,
-                    trailing: SvgPicture.asset(
-                      'assets/onboarding/profile-logout.svg',
-                      width: 16,
-                    ),
-                  ),
-                  row(
-                    tr('注销账号', 'Cancel account'),
-                    () => logout(cancelAccount: true),
-                  ),
-                ],
-              ]),
               FutureBuilder<PackageInfo>(
                 future: packageInfo,
                 builder: (context, snapshot) {
                   final version = snapshot.data?.version;
-                  final uid = account.session?.uid;
-                  final fields = [
-                    if (version != null && version.isNotEmpty)
-                      "${tr('版本号', 'Version')} $version",
-                    if (uid != null && uid.isNotEmpty)
-                      "${tr('用户 ID', 'User ID')} $uid",
-                  ];
                   return Text(
-                    fields.join('  ·  '),
+                    version == null || version.isEmpty
+                        ? ''
+                        : "${tr('版本号', 'Version')} $version",
                     textAlign: TextAlign.center,
                     style: const TextStyle(
                       fontSize: 12,

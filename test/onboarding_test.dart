@@ -53,7 +53,7 @@ void main() {
       expect(find.byTooltip('重新演示'), findsOneWidget);
       await next();
       expect(find.text('你的专属日常\n拍照方案准备好了'), findsOneWidget);
-      await tester.tap(find.byTooltip('保存方案并登录'));
+      await tester.tap(find.byTooltip('保存方案'));
       await tester.pumpAndSettle();
       expect(finished, isTrue);
       final profile = jsonDecode(

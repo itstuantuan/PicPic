@@ -82,6 +82,21 @@ class _SmsAccount extends _Account {
 }
 
 void main() {
+  testWidgets('未登录时直接进入访客工作区', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AuthGate(
+          service: _Account(),
+          guestBuilder: (_) => const Text('访客主页'),
+          builder: (_, _) => const Text('账号主页'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('访客主页'), findsOneWidget);
+    expect(find.text('账号主页'), findsNothing);
+  });
+
   for (final (lifetime, interval) in [
     (const Duration(days: 180), const Duration(days: 30)),
     (const Duration(hours: 1), const Duration(minutes: 59, seconds: 30)),
@@ -154,7 +169,7 @@ void main() {
         ),
       ),
     );
-    await t.tap(find.byTooltip('保存方案并登录'));
+    await t.tap(find.byTooltip('保存方案'));
     await t.pumpAndSettle();
     final phone = find.byType(TextField).first,
         code = find.byType(TextField).last;
@@ -202,7 +217,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('自然随性的旅行写真'), findsOneWidget);
-    await tester.tap(find.byTooltip('保存方案并登录'));
+    await tester.tap(find.byTooltip('保存方案'));
     await tester.pumpAndSettle();
     expect(find.text('输入手机号'), findsOneWidget);
     expect(find.text('获取验证码'), findsOneWidget);

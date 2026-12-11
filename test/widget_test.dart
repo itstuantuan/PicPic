@@ -102,16 +102,13 @@ void main() {
     await tester.tap(find.bySemanticsLabel('我的'));
     await tester.pumpAndSettle();
     expect(find.text('创作'), findsNothing);
-    final settings = find.text('账号信息');
+    expect(find.text('账号信息'), findsNothing);
+    final settings = find.text('我的拍照方案');
     final profileViewport = find
         .ancestor(of: settings, matching: find.byType(Viewport))
         .first;
     expect(tester.getRect(profileViewport).bottom, 844);
 
-    await tester.ensureVisible(settings);
-    await tester.tap(settings);
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
     GoRouter.of(tester.element(settings)).go('/create');
     await tester.pumpAndSettle();
     await tester.tap(find.text('照片 Studio'));

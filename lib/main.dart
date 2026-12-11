@@ -65,12 +65,12 @@ Future<void> main() async {
         child: AuthGate(
           service: account,
           showOnboarding: showIntro,
+          guestBuilder: (_) => const AccountWorkspace(),
           builder: (logout, unauthorized) {
             final session = account.session!;
             return AccountWorkspace(
               key: ValueKey(session.uid),
               session: session,
-              logout: logout,
               unauthorized: unauthorized,
             );
           },
@@ -81,38 +81,39 @@ Future<void> main() async {
 }
 
 class AccountWorkspace extends StatefulWidget {
-  const AccountWorkspace({
-    super.key,
-    required this.session,
-    required this.logout,
-    required this.unauthorized,
-  });
-  final AccountSession session;
-  final VoidCallback logout, unauthorized;
+  const AccountWorkspace({super.key, this.session, this.unauthorized});
+  final AccountSession? session;
+  final VoidCallback? unauthorized;
   @override
   State<AccountWorkspace> createState() => _AccountWorkspaceState();
 }
 
 class _AccountWorkspaceState extends State<AccountWorkspace> {
   AppleSubscriptions? subscriptions;
-  late final api = BusinessApi.forSession(account.businessToken ?? '');
+  late final api = widget.session == null
+      ? null
+      : BusinessApi.forSession(account.businessToken ?? '');
   late final Future<Database> database = open();
   @override
   void initState() {
     super.initState();
-    if (appleSubscriptionsEnabled) {
+    if (widget.session != null && appleSubscriptionsEnabled) {
       subscriptions = AppleSubscriptions(
         account.businessToken ?? '',
         onUnauthorized: widget.unauthorized,
       );
     }
-    ClientAnalytics.userId = widget.session.uid;
+    ClientAnalytics.userId = widget.session?.uid;
     AppLog.attach(api);
   }
 
   Future<Database> open() async {
-    final key = base64Url.encode(utf8.encode(widget.session.uid));
-    final db = await openNotebook(path: 'viitorcam-$key.sqlite');
+    final uid = widget.session?.uid;
+    final db = uid == null
+        ? await openNotebook(path: 'viitorcam-guest.sqlite')
+        : await openNotebook(
+            path: 'viitorcam-${base64Url.encode(utf8.encode(uid))}.sqlite',
+          );
     final custom = await db.query('custom_poses');
     if (mounted) {
       for (final pose in Pose.values.where((p) => p.category == '自定义')) {
@@ -144,7 +145,7 @@ class _AccountWorkspaceState extends State<AccountWorkspace> {
     future: database,
     builder: (context, s) {
       if (s.hasError) {
-        return const Scaffold(body: Center(child: Text('无法打开账号数据')));
+        return const Scaffold(body: Center(child: Text('无法打开本地数据')));
       }
       if (!s.hasData) {
         return const Scaffold(body: Center(child: CircularProgressIndicator()));
@@ -153,7 +154,6 @@ class _AccountWorkspaceState extends State<AccountWorkspace> {
         overrides: [
           databaseProvider.overrideWithValue(s.data!),
           businessProvider.overrideWithValue(api),
-          logoutProvider.overrideWithValue(widget.logout),
         ],
         child: const PicPic(),
       );

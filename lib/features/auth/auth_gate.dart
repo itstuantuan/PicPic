@@ -25,7 +25,9 @@ class AuthGate extends StatefulWidget {
     required this.service,
     required this.builder,
     this.showOnboarding = false,
+    this.guestBuilder,
   });
+  final WidgetBuilder? guestBuilder;
   final bool showOnboarding;
   final AccountService service;
   final Widget Function(VoidCallback logout, VoidCallback unauthorized) builder;
@@ -145,6 +147,13 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     builder: (context, state) {
       if (state.connectionState != ConnectionState.done) {
         return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      }
+      final guestBuilder = widget.guestBuilder;
+      if (guestBuilder != null && (!state.hasData || sessionRejected)) {
+        if (widget.showOnboarding && !profileSaved) {
+          return Onboarding(onFinished: () => setState(() => profileSaved = true));
+        }
+        return guestBuilder(context);
       }
       if (state.hasError || sessionRejected) {
         return Scaffold(
