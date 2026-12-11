@@ -43,7 +43,10 @@ class AppLog {
   static void event(String name, [String detail = '']) {
     _record('event', name, detail);
     unawaited(
-      ClientAnalytics.send(name, {if (name == 'screen_view') 'route': detail}),
+      ClientAnalytics.send(name, {
+        if (name == 'screen_view') 'route': detail,
+        if (name == 'paywall_view') 'entry': detail,
+      }),
     );
   }
 

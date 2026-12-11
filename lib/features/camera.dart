@@ -13,6 +13,7 @@ import 'package:uuid/uuid.dart';
 
 import '../shoot_session.dart';
 import 'catalog.dart';
+import 'membership/paywall_entry.dart';
 import 'media_permissions.dart';
 import 'camera_controls.dart';
 import 'filter_viewfinder.dart';
@@ -80,6 +81,8 @@ class _ViewfinderState extends State<Viewfinder> {
       .loadString('assets/filters/catalog.json')
       .then(PhotoFilter.parseCatalog);
 
+  PhotoFilter? previewFilter;
+  bool applyingFilter = false;
   PhotoFilter get captureFilter =>
       viewfinderFilterEnabled ? viewfinderFilter : PhotoFilter.original;
   bool filtering = false;
@@ -113,7 +116,9 @@ class _ViewfinderState extends State<Viewfinder> {
     final current = session!;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await current.ready;
-      if (mounted && !working && current.permissionDenied &&
+      if (mounted &&
+          !working &&
+          current.permissionDenied &&
           ModalRoute.of(context)?.isCurrent == true) {
         await showCameraPermissionGuide();
       }
@@ -184,8 +189,31 @@ class _ViewfinderState extends State<Viewfinder> {
       return;
     }
     final preset = captureFilter;
+    final sub = subscriptionsOf(context);
     setState(() => working = true);
     try {
+      if (sub != null && (lockedPose(pose) || !preset.free)) {
+        final active = await sub.readMembershipOnEntry();
+        if (!mounted) return;
+        if (active != true) {
+          if (active == false) {
+            setState(() {
+              if (lockedPose(pose)) {
+                pose = Pose.formal.first;
+                step = 0;
+                resetPose();
+              }
+              if (!preset.free) {
+                viewfinderFilterEnabled = false;
+                viewfinderFilter = PhotoFilter.original;
+              }
+              previewFilter = null;
+            });
+          }
+          notice(active == null ? '暂时无法核验会员，请重试' : '会员已失效，已切回免费拍摄');
+          return;
+        }
+      }
       if (selfTimer) {
         for (int seconds = 3; seconds > 0; seconds--) {
           setState(() => countdown = seconds);
@@ -361,19 +389,49 @@ class _ViewfinderState extends State<Viewfinder> {
             onSelected: working || presets == null || presets.isEmpty
                 ? null
                 : (enabled) => setState(() {
+                    previewFilter = null;
                     viewfinderFilterEnabled = enabled;
                     if (enabled && viewfinderFilter == PhotoFilter.original) {
-                      viewfinderFilter = presets.first;
+                      viewfinderFilter = presets.firstWhere(
+                        (p) => p.free,
+                        orElse: () => PhotoFilter.original,
+                      );
                     }
                   }),
           ),
           if (viewfinderFilterEnabled && presets != null)
             filterChoices(
               presets,
-              viewfinderFilter,
+              previewFilter ?? viewfinderFilter,
               working
                   ? null
-                  : (preset) => setState(() => viewfinderFilter = preset),
+                  : (preset) => setState(() {
+                      if (preset.free || subscriptionsOf(context) == null) {
+                        previewFilter = null;
+                        viewfinderFilter = preset;
+                      } else {
+                        previewFilter = preset;
+                      }
+                    }),
+            ),
+          if (previewFilter != null)
+            TextButton(
+              onPressed: () async {
+                if (applyingFilter) return;
+                applyingFilter = true;
+                final preset = previewFilter!;
+                final allowed = await enterPaywall(
+                  context,
+                  PaywallEntry.filter,
+                );
+                applyingFilter = false;
+                if (!mounted || previewFilter != preset) return;
+                setState(() {
+                  if (allowed) viewfinderFilter = preset;
+                  previewFilter = null;
+                });
+              },
+              child: const Text('使用该滤镜'),
             ),
         ],
       );
@@ -446,8 +504,10 @@ class _ViewfinderState extends State<Viewfinder> {
     );
   }
 
-  void togglePanel(_CameraPanel value) =>
-      setState(() => panel = panel == value ? _CameraPanel.none : value);
+  void togglePanel(_CameraPanel value) => setState(() {
+    previewFilter = null;
+    panel = panel == value ? _CameraPanel.none : value;
+  });
 
   void resetPose({bool resetScale = true}) {
     mirrored = false;
@@ -457,6 +517,12 @@ class _ViewfinderState extends State<Viewfinder> {
   }
 
   Future<void> selectPose(Pose result) async {
+    if (lockedPose(result) &&
+        subscriptionsOf(context) != null &&
+        !await enterPaywall(context, PaywallEntry.pose)) {
+      return;
+    }
+    if (!mounted) return;
     await guideKey.currentState?.suspend();
     if (!mounted) return;
     setState(() {
@@ -835,9 +901,17 @@ class _ViewfinderState extends State<Viewfinder> {
     child: InkWell(
       onTap: working
           ? null
-          : () => setState(() {
-              step = (step + 1) % pose.steps.length;
-            }),
+          : () async {
+              final selected = pose;
+              if (lockedPose(selected) &&
+                  subscriptionsOf(context) != null &&
+                  !await enterPaywall(context, PaywallEntry.guide)) {
+                return;
+              }
+              if (mounted && pose == selected) {
+                setState(() => step = (step + 1) % pose.steps.length);
+              }
+            },
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 38),
         child: Padding(
@@ -1042,7 +1116,7 @@ class _ViewfinderState extends State<Viewfinder> {
         fit: StackFit.expand,
         children: [
           FilterViewfinder(
-            filter: captureFilter,
+            filter: previewFilter ?? captureFilter,
             onUnavailable: () => notice('实时滤镜暂不可用，拍摄后会应用滤镜'),
             child: scene(),
           ),

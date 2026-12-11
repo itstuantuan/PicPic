@@ -1,3 +1,4 @@
+import 'package:viitor_cam/features/language_settings.dart';
 import 'package:camera_platform_interface/camera_platform_interface.dart';
 
 import 'camera_controls_test.dart' show CameraHarness;
@@ -87,6 +88,25 @@ void main() {
     }
   });
 
+  testWidgets('从我的打开订阅覆盖底部导航，返回后恢复', (tester) async {
+    await tester.pumpWidget(ProviderScope(
+      overrides: [notebookProvider.overrideWith(MemoryNotebook.new)],
+      child: const PicPic(demo: true),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('我的'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('升级会员'));
+    await tester.pumpAndSettle();
+    expect(find.text('会员权益与管理'), findsOneWidget);
+    expect(find.byTooltip('打开相机'), findsNothing);
+    expect(find.bySemanticsLabel('我的'), findsNothing);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('打开相机'), findsOneWidget);
+    expect(find.bySemanticsLabel('升级会员'), findsOneWidget);
+  });
+
   testWidgets('创作页进入修图和历史，未配置时阻止上传', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -129,6 +149,29 @@ void main() {
     await tester.tap(find.byTooltip('生成历史'));
     await tester.pumpAndSettle();
     expect(find.text('云端服务尚未配置'), findsOneWidget);
+  });
+  testWidgets('切换语言后首页保留分类并更新横幅、卡片和导航', (tester) async {
+    addTearDown(() => appLanguage.value = AppLanguage.simplified);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [notebookProvider.overrideWith(MemoryNotebook.new)],
+      child: const PicPic(demo: true),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('坐姿'));
+    for (final (lang, title, category, card, tab) in [
+      (AppLanguage.traditional,'探索姿勢','坐姿','台階小坐','姿勢'),
+      (AppLanguage.english,'Discover poses','Seated','Sitting on the steps','Poses'),
+      (AppLanguage.japanese,'ポーズを探す','座り姿','階段に腰掛けて','ポーズ'),
+      (AppLanguage.korean,'포즈 둘러보기','앉은 포즈','계단에 걸터앉기','포즈'),
+    ]) {
+      appLanguage.value = lang;
+      await tester.pumpAndSettle();
+      expect(find.text(title), findsOneWidget);
+      expect(find.text(category), findsOneWidget);
+      expect(find.text(card), findsOneWidget);
+      expect(find.bySemanticsLabel(tab), findsOneWidget);
+    }
+    expect(find.text('우아한 계단 포즈'), findsOneWidget);
   });
   testWidgets('首页横幅仅展示，点击不会进入旧姿势详情', (tester) async {
     tester.view.physicalSize = const Size(390, 844);

@@ -25,7 +25,9 @@ class AuthGate extends StatefulWidget {
     required this.service,
     required this.builder,
     this.showOnboarding = false,
+    this.onInteractiveLogin,
   });
+  final ValueChanged<AccountSession>? onInteractiveLogin;
   final bool showOnboarding;
   final AccountService service;
   final Widget Function(VoidCallback logout, VoidCallback unauthorized) builder;
@@ -168,6 +170,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
           service: widget.service,
           onLogin: (value) {
             setState(() {
+              widget.onInteractiveLogin?.call(value);
               profileSaved = true;
               session = verify(value);
             });
@@ -178,6 +181,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         service: widget.service,
         phoneRegion: mainlandRegion,
         onLogin: (value) => setState(() {
+          widget.onInteractiveLogin?.call(value);
           session = verify(value);
         }),
       );
@@ -238,6 +242,9 @@ class _LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<_LoginPage> {
+  bool emailLogin = false;
+  final email = TextEditingController();
+  final password = TextEditingController();
   bool get showPhone => widget.phoneRegion;
   bool agreed = false;
   bool prompting = false;
@@ -266,6 +273,8 @@ class _LoginPageState extends State<_LoginPage> {
   void dispose() {
     timer?.cancel();
     cancel.cancel();
+    email.dispose();
+    password.dispose();
     phone.dispose();
     code.dispose();
     super.dispose();
@@ -365,6 +374,8 @@ class _LoginPageState extends State<_LoginPage> {
         final value = method != null
             ? await widget.service.additionalLogin(
                 method,
+                email: method == LoginMethod.email ? email.text.trim() : '',
+                password: method == LoginMethod.email ? password.text : '',
                 fusionConsent: consent,
                 cancelToken: cancel,
               )
@@ -488,7 +499,9 @@ class _LoginPageState extends State<_LoginPage> {
         foregroundColor: paper,
         textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
       ),
-      onPressed: busy ? null : () => submit(),
+      onPressed: busy
+          ? null
+          : () => submit(method: emailLogin ? LoginMethod.email : null),
       child: Text(label),
     );
     const red = Color(0xffd84242);
@@ -593,7 +606,35 @@ class _LoginPageState extends State<_LoginPage> {
                       ),
                     ),
                     const SizedBox(height: 60),
-                    if (showPhone) ...[
+                    if (emailLogin) ...[
+                      field(
+                        TextField(
+                          controller: email,
+                          enabled: !busy,
+                          style: fieldStyle,
+                          keyboardType: TextInputType.emailAddress,
+                          autofillHints: const [AutofillHints.username],
+                          textInputAction: TextInputAction.next,
+                          autocorrect: false,
+                          decoration: hint('输入邮箱'),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      field(
+                        TextField(
+                          controller: password,
+                          enabled: !busy,
+                          style: fieldStyle,
+                          obscureText: true,
+                          autofillHints: const [AutofillHints.password],
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          onSubmitted: (_) => submit(method: LoginMethod.email),
+                          decoration: hint('输入密码'),
+                        ),
+                      ),
+                      const SizedBox(height: 30),
+                    ] else if (showPhone) ...[
                       field(
                         Row(
                           children: [
@@ -697,7 +738,11 @@ class _LoginPageState extends State<_LoginPage> {
                     agreementRow(),
                     const SizedBox(height: 30),
                     primaryLoginButton(
-                      showPhone ? '使用手机号登录' : 'Sign in with Google',
+                      emailLogin
+                          ? '使用邮箱登录'
+                          : showPhone
+                          ? '使用手机号登录'
+                          : 'Sign in with Google',
                     ),
                     ...[
                       const SizedBox(height: 16),
@@ -724,6 +769,20 @@ class _LoginPageState extends State<_LoginPage> {
                         ),
                       ),
                     ],
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => setState(() {
+                              emailLogin = !emailLogin;
+                              password.clear();
+                              feedback = null;
+                            }),
+                      child: Text(
+                        emailLogin
+                            ? (showPhone ? '切换到手机号登录' : '切换到 Google 登录')
+                            : '邮箱登录',
+                      ),
+                    ),
                     if (busy) const LinearProgressIndicator(),
                     if (feedback != null)
                       Padding(

@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 
 import 'catalog.dart';
+import 'membership/paywall_entry.dart';
 import 'media_permissions.dart';
 import 'cloud_service.dart';
 
@@ -42,7 +43,7 @@ class SceneResults extends StatelessWidget {
           ListTile(
             leading: PoseImage(pose, height: 50, width: 40),
             title: Text(pose.title),
-            onTap: () => context.push('/pose/${pose.id}'),
+            onTap: () => openPose(context, pose),
           ),
         if (poses.isEmpty)
           TextButton(

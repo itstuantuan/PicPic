@@ -24,7 +24,8 @@ final class HomeTabBarFactory: NSObject, FlutterPlatformViewFactory {
     let channel = FlutterMethodChannel(name: "\(Self.name)/\(id)", binaryMessenger: registrar.messenger())
     let key = registrar.lookupKey(forAsset: "assets/home_pose.png")
     let pose = Bundle.main.path(forResource: key, ofType: nil).flatMap(UIImage.init(contentsOfFile:))
-    return NativeHomeBar(frame: frame, content: HomeGlassControls(pose: pose, profileSelected: (arguments as? [String: Any])?["profileSelected"] as? Bool ?? false) {
+    let labels = arguments as? [String: Any] ?? [:]
+    return NativeHomeBar(frame: frame, content: HomeGlassControls(pose: pose, profileSelected: labels["profileSelected"] as? Bool ?? false, posesLabel: labels["poses"] as? String ?? "姿势", profileLabel: labels["profile"] as? String ?? "我的", cameraLabel: labels["camera"] as? String ?? "打开相机") {
       channel.invokeMethod($0, arguments: nil)
     })
   }
@@ -50,6 +51,9 @@ private final class NativeHomeBar: NSObject, FlutterPlatformView {
 private struct HomeGlassControls: View {
   let pose: UIImage?
   let profileSelected: Bool
+  let posesLabel: String
+  let profileLabel: String
+  let cameraLabel: String
   let action: (String) -> Void
 
   private let ink = Color(red: 90/255, green: 20/255, blue: 35/255)
@@ -60,12 +64,12 @@ private struct HomeGlassControls: View {
         Button { action("camera") } label: {
           Image(systemName: "camera.fill").font(.system(size: 24)).frame(width: 56, height: 56)
         }
-        .accessibilityLabel("打开相机")
+        .accessibilityLabel(Text(verbatim: cameraLabel))
         .glassEffect(.clear.interactive(), in: Circle())
 
         HStack(spacing: 6) {
-          tab("姿势", method: "poses", selected: !profileSelected)
-          tab("我的", method: "profile", selected: profileSelected)
+          tab(posesLabel, method: "poses", selected: !profileSelected)
+          tab(profileLabel, method: "profile", selected: profileSelected)
         }
         .padding(6)
         .glassEffect(.clear.interactive(), in: Capsule())

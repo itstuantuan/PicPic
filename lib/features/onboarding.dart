@@ -97,6 +97,7 @@ class _OnboardingState extends State<Onboarding> {
       await onboardingStorage.write(
         key: profileKey,
         value: jsonEncode({
+          'subscriptionIntro': true,
           'scene': scenes[scene],
           'styles': mood.map((i) => styles[i]).toList(),
           'focus': pain.map((i) => pains[i]).toList(),

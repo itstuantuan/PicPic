@@ -1,5 +1,9 @@
+import 'home_strings.dart';
+import 'language_settings.dart';
 import 'confirmation_dialog.dart';
+
 import 'dart:io';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 
 import 'onboarding.dart' as intro;
@@ -14,9 +18,26 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import 'auth/agreement_link.dart';
 
+import 'membership/apple_subscriptions.dart' show AppleSubscriptionScope;
 import 'membership/membership_page.dart';
+import 'membership/paywall_entry.dart';
 import 'catalog.dart';
 import 'notebook.dart';
+
+void _openMembership(BuildContext context) {
+  if (subscriptionsOf(context) != null) {
+    enterPaywall(context, PaywallEntry.membership);
+    return;
+  }
+  // Present above the tab shell, within the signed-in account's router.
+  final navigator = GoRouter.maybeOf(context)?.routerDelegate.navigatorKey.currentState ??
+      Navigator.of(context);
+  navigator.push(MaterialPageRoute<void>(
+    builder: (_) => enableGinMembership && !appleSubscriptionsEnabled
+        ? const MembershipPage()
+        : const AppleSubscriptionPage(),
+  ));
+}
 
 const categories = ['全部', '站姿', '坐姿', '自拍', '旅行', '朋友'];
 const inset = EdgeInsets.fromLTRB(16, 8, 16, 24);
@@ -50,7 +71,7 @@ class PoseCard extends StatelessWidget {
   @override
   Widget build(BuildContext c) => InkWell(
     borderRadius: BorderRadius.circular(16),
-    onTap: () => c.push('/pose/${p.id}'),
+    onTap: () => openPose(c, p),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -97,7 +118,8 @@ List<Pose> used(NotebookData data, {bool popular = false}) {
 }
 
 class HomePage extends ConsumerStatefulWidget {
-  const HomePage({super.key});
+  const HomePage({super.key, this.interactiveLogin = false});
+  final bool interactiveLogin;
 
   @override
   ConsumerState<HomePage> createState() => _HomePageState();
@@ -108,9 +130,111 @@ class _HomePageState extends ConsumerState<HomePage> {
   String filter = '全部';
   final scroll = ScrollController();
   final bannerSection = GlobalKey();
+  GoRouter? homeRouter;
+  bool atHome = false;
+  bool firstVisit = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final router = GoRouter.maybeOf(context);
+    if (homeRouter == router) return;
+    homeRouter?.routeInformationProvider.removeListener(homeChanged);
+    homeRouter = router;
+    router?.routeInformationProvider.addListener(homeChanged);
+    homeChanged();
+  }
+
+  void homeChanged() {
+    final home = homeRouter?.routeInformationProvider.value.uri.path == '/';
+    if (home && !atHome) {
+      final interactive = firstVisit && widget.interactiveLogin;
+      firstVisit = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && atHome) checkHome(interactive);
+      });
+    }
+    atHome = home;
+  }
+
+  Future<void> checkHome(bool interactive) async {
+    final sub = subscriptionsOf(context);
+    if (sub == null) return;
+    if (interactive) {
+      String? raw;
+      try {
+        raw = await intro.onboardingStorage.read(key: intro.profileKey);
+      } on PlatformException {
+        return;
+      }
+      if (!mounted || !atHome) return;
+      if (raw != null && jsonDecode(raw)['subscriptionIntro'] == true) {
+        final prefs = await SharedPreferences.getInstance();
+        if (!mounted || !atHome) return;
+        if (prefs.getBool(onboardingWallSeen) != true) {
+          await enterPaywall(context, PaywallEntry.onboarding);
+          return;
+        }
+      }
+    }
+    final active = await sub.verifyPaywallEntry();
+    final end = sub.expiredAt;
+    if (active != false || end == null || sub.transactionPending || !sub.transactionsChecked) return;
+    final prefs = await SharedPreferences.getInstance();
+    final key = 'paywall.expiry.${sub.accountToken}';
+    if (!mounted || !atHome || paywallInProgress(sub) || prefs.getInt(key) == end || sub.membershipActive != false) return;
+    if (!await prefs.setInt(key, end) || !mounted || !atHome || paywallInProgress(sub) || sub.membershipActive != false) return;
+    final tr = appLanguage.value.translate;
+    final renew = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(
+          tr(
+            '会员已到期',
+            'Membership expired',
+            '會員已到期',
+            'メンバーシップの有効期限が切れました',
+            '멤버십이 만료되었습니다',
+          ),
+        ),
+        content: Text(
+          tr(
+            '你仍可使用免费姿势和滤镜，已保存的照片也可以继续查看。',
+            'You can still use free poses and filters and view your saved photos.',
+            '你仍可使用免費姿勢和濾鏡，並查看已儲存的照片。',
+            '無料のポーズやフィルター、保存済みの写真は引き続き利用できます。',
+            '무료 포즈와 필터를 계속 이용하고 저장한 사진도 볼 수 있어요.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: Text(
+              tr(
+                '继续免费使用',
+                'Continue for free',
+                '繼續免費使用',
+                '無料で続ける',
+                '무료로 계속 이용',
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(
+              tr('续订会员', 'Renew membership', '續訂會員', 'メンバーシップを更新', '멤버십 갱신'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (renew == true && mounted && atHome)
+      await enterPaywall(context, PaywallEntry.renewal);
+  }
 
   @override
   void dispose() {
+    homeRouter?.routeInformationProvider.removeListener(homeChanged);
     scroll.dispose();
     super.dispose();
   }
@@ -125,6 +249,13 @@ class _HomePageState extends ConsumerState<HomePage> {
   @override
   Widget build(BuildContext context) {
     ref.watch(notebookProvider.notifier);
+    return ValueListenableBuilder(
+      valueListenable: appLanguage,
+      builder: (context, lang, _) => home(context, lang),
+    );
+  }
+
+  Widget home(BuildContext context, AppLanguage lang) {
     const catalog = Pose.formal;
     const filters = categories;
     final poses = catalog
@@ -166,10 +297,100 @@ class _HomePageState extends ConsumerState<HomePage> {
                         aspectRatio: 344 / 190,
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(18),
-                          child: Image.asset(
-                            'assets/home_banner.png',
-                            fit: BoxFit.cover,
-                            semanticLabel: '本期热门姿势',
+                          child: Semantics(
+                            image: true,
+                            label:
+                                '${lang.featured} · ${lang.stairs} · ${lang.tryPose}',
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                Image.asset(
+                                  'assets/home_banner.png',
+                                  fit: BoxFit.fill,
+                                  excludeFromSemantics: true,
+                                ),
+                                if (lang != AppLanguage.simplified)
+                                  ExcludeSemantics(
+                                    child: DecoratedBox(
+                                      decoration: const BoxDecoration(
+                                        gradient: LinearGradient(
+                                          colors: [
+                                            Color(0xffecd7c7),
+                                            Color(0xffd6b9a7),
+                                            Color(0x00d6b9a7),
+                                          ],
+                                          stops: [0, .52, .66],
+                                        ),
+                                      ),
+                                      child: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: FractionallySizedBox(
+                                          widthFactor: .53,
+                                          child: Padding(
+                                            padding: const EdgeInsets.only(
+                                              left: 18,
+                                            ),
+                                            child: FittedBox(
+                                              fit: BoxFit.scaleDown,
+                                              alignment: Alignment.centerLeft,
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Text(
+                                                    lang.featured,
+                                                    style: const TextStyle(
+                                                      color: ink,
+                                                      fontSize: 10,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 6),
+                                                  Text(
+                                                    lang.stairs,
+                                                    style: const TextStyle(
+                                                      color: ink,
+                                                      fontSize: 20,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 10),
+                                                  DecoratedBox(
+                                                    decoration: BoxDecoration(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            20,
+                                                          ),
+                                                      border: Border.all(
+                                                        color: ink,
+                                                      ),
+                                                    ),
+                                                    child: Padding(
+                                                      padding:
+                                                          const EdgeInsets.symmetric(
+                                                            horizontal: 10,
+                                                            vertical: 3,
+                                                          ),
+                                                      child: Text(
+                                                        '${lang.tryPose} ›',
+                                                        style: const TextStyle(
+                                                          fontSize: 11,
+                                                          color: ink,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -187,9 +408,9 @@ class _HomePageState extends ConsumerState<HomePage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Text(
-                        '发现姿势',
-                        style: TextStyle(
+                      Text(
+                        lang.discover,
+                        style: const TextStyle(
                           color: ink,
                           fontSize: 16,
                           height: 20 / 16,
@@ -221,7 +442,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                                 ),
                                 onPressed: () => selectFilter(label),
                                 child: Text(
-                                  label,
+                                  lang.homeLabel(label),
                                   style: const TextStyle(fontSize: 12),
                                 ),
                               ),
@@ -257,7 +478,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                     borderRadius: BorderRadius.circular(20),
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
-                      onTap: () => context.push('/pose/${pose.id}'),
+                      onTap: () => openPose(context, pose),
                       child: Ink(
                         decoration: BoxDecoration(
                           image: DecorationImage(
@@ -276,7 +497,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                           child: Padding(
                             padding: const EdgeInsets.fromLTRB(12, 0, 12, 9),
                             child: Text(
-                              pose.title,
+                              lang.homeLabel(pose.title),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
@@ -530,7 +751,7 @@ class PoseDetail extends StatelessWidget {
                 fontWeight: FontWeight.w600,
               ),
             ),
-            onPressed: () => c.push('/camera/${p.id}'),
+            onPressed: () => openPose(c, p, guide: true),
             child: const Text('试试这个姿势'),
           ),
         ),
@@ -558,23 +779,25 @@ class CreatePage extends StatelessWidget {
 
 Future<bool?> confirmLogout(
   BuildContext context, {
-  bool english = false,
   bool cancelAccount = false,
 }) {
-  String tr(String zh, String en) => english ? en : zh;
+  final tr = appLanguage.value.translate;
   return showConfirmationDialog(
     context,
     title: cancelAccount
-        ? tr('是否注销账号？', 'Cancel this account?')
-        : tr('确定要退出当前账号吗？', 'Sign out of this account?'),
-    cancelLabel: tr('取消', 'Cancel'),
-    confirmLabel: tr('确定', cancelAccount ? 'Confirm' : 'Sign out'),
+        ? tr('是否注销账号？', 'Cancel this account?', '是否註銷帳號？', 'アカウントを削除しますか？', '계정을 삭제할까요?')
+        : tr('确定要退出当前账号吗？', 'Sign out of this account?', '確定要登出目前的帳號嗎？', 'ログアウトしますか？', '로그아웃할까요?'),
+    cancelLabel: tr('取消', 'Cancel', '取消', 'キャンセル', '취소'),
+    confirmLabel: tr('确定', cancelAccount ? 'Confirm' : 'Sign out', '確定', '確認', '확인'),
   );
 }
 
 String maskedProfilePhone(String? value) {
   final compact = (value ?? '').replaceAll(RegExp(r'[\s-]'), '');
-  final phone = compact.replaceFirst(RegExp(r'^(?:\+86|0086|86)(?=1\d{10}$)'), '');
+  final phone = compact.replaceFirst(
+    RegExp(r'^(?:\+86|0086|86)(?=1\d{10}$)'),
+    '',
+  );
   if (phone.length < 7) return '';
   return phone.replaceRange(3, phone.length - 4, '  • • • •  ');
 }
@@ -587,22 +810,15 @@ class ProfilePage extends ConsumerStatefulWidget {
 
 class _ProfileState extends ConsumerState<ProfilePage> {
   late final packageInfo = PackageInfo.fromPlatform();
-  bool english = false;
-  @override
-  void initState() {
-    super.initState();
-    intro.onboardingStorage.read(key: 'profile.language').then((v) {
-      if (mounted) setState(() => english = v == 'en');
-    }, onError: (_) {});
-  }
+  String tr(String zh, String en, String tw, String ja, String ko) =>
+      appLanguage.value.translate(zh, en, tw, ja, ko);
 
-  String tr(String zh, String en) => english ? en : zh;
   Future<void> openAgreement(String url) async {
     if (!await launchAgreement(url) && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            tr('无法打开链接，请稍后重试', 'Unable to open the link. Please try again.'),
+            tr('无法打开链接，请稍后重试', 'Unable to open the link. Please try again.', '無法開啟連結，請稍後重試', 'リンクを開けませんでした', '링크를 열 수 없습니다'),
           ),
         ),
       );
@@ -612,7 +828,6 @@ class _ProfileState extends ConsumerState<ProfilePage> {
   Future<void> logout({bool cancelAccount = false}) async {
     if (await confirmLogout(
               context,
-              english: english,
               cancelAccount: cancelAccount,
             ) ==
             true &&
@@ -622,7 +837,18 @@ class _ProfileState extends ConsumerState<ProfilePage> {
   }
 
   @override
-  Widget build(BuildContext c) {
+  Widget build(BuildContext context) => ValueListenableBuilder(valueListenable: appLanguage, builder: (c, language, _) => profile(c, language));
+
+  Widget profile(BuildContext c, AppLanguage language) {
+    final active =
+        c
+            .dependOnInheritedWidgetOfExactType<AppleSubscriptionScope>()
+            ?.notifier
+            ?.membershipActive ==
+        true;
+    final memberStatus = active
+        ? tr('会员有效', 'Membership active', '會員有效', 'メンバーシップ有効', '멤버십 이용 중')
+        : tr('升级会员', 'Upgrade', '升級會員', 'アップグレード', '업그레이드');
     const labelStyle = TextStyle(
       color: Color(0xff5a1423),
       fontSize: 14,
@@ -715,47 +941,46 @@ class _ProfileState extends ConsumerState<ProfilePage> {
             children: [
               Semantics(
                 button: true,
-                label: tr('升级会员', 'Upgrade'),
+                label: active
+                    ? 'ViiTorCam Plus，$memberStatus'
+                    : memberStatus,
                 child: GestureDetector(
-                  onTap: () => Navigator.of(c).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) =>
-                          enableGinMembership && !appleSubscriptionsEnabled
-                          ? const MembershipPage()
-                          : const AppleSubscriptionPage(),
-                    ),
-                  ),
-                  child: AspectRatio(
-                    aspectRatio: 344 / 156,
-                    child: Image.asset(
-                      'assets/onboarding/profile-membership.png',
-                      fit: BoxFit.cover,
-                    ),
-                  ),
+                  onTap: () => _openMembership(c),
+                  child: _ProfileMembershipCard(status: memberStatus),
                 ),
               ),
               const SizedBox(height: 20),
               group([
                 row(
-                  tr('我的拍照方案', 'My photo plan'),
+                  tr('我的拍照方案', 'My photo plan', '我的拍照方案', 'マイ撮影プラン', '내 촬영 플랜'),
                   () => c.push('/my-photo-plan'),
-                  caption: tr('发现适合自己的拍照方式', 'Find your photography style'),
+                  caption: tr('发现适合自己的拍照方式', 'Find your photography style', '探索適合自己的拍照方式', '自分に合った撮り方を見つけよう', '나에게 맞는 촬영 스타일 찾기'),
                 ),
               ], color: const Color(0xfff3edeb)),
               group([
+                row(language.title, () {
+                  final nav = GoRouter.maybeOf(c)?.routerDelegate.navigatorKey.currentState ?? Navigator.of(c);
+                  nav.push(MaterialPageRoute<void>(builder: (_) => const LanguageSettingsPage()));
+                }, trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text(language.label, style: const TextStyle(color: Color(0xff79696c), fontSize: 13)),
+                  const SizedBox(width: 6),
+                  SvgPicture.asset('assets/onboarding/profile-chevron.svg', width: 18),
+                ])),
+              ], color: const Color(0xfff7ebe6)),
+              group([
                 row(
-                  tr('隐私政策', 'Privacy policy'),
+                  tr('隐私政策', 'Privacy policy', '隱私權政策', 'プライバシーポリシー', '개인정보 처리방침'),
                   () => openAgreement(loginPrivacyUrl),
                   divider: true,
                 ),
                 row(
-                  tr('用户协议', 'Terms of service'),
+                  tr('用户协议', 'Terms of service', '使用者協議', '利用規約', '이용약관'),
                   () => openAgreement(loginTermsUrl),
                 ),
               ]),
               group([
                 row(
-                  tr('账号信息', 'Account'),
+                  tr('账号信息', 'Account', '帳號資訊', 'アカウント情報', '계정 정보'),
                   null,
                   divider: ref.watch(logoutProvider) != null,
                   trailing: Text(
@@ -768,7 +993,7 @@ class _ProfileState extends ConsumerState<ProfilePage> {
                 ),
                 if (ref.watch(logoutProvider) != null) ...[
                   row(
-                    tr('退出登录', 'Sign out'),
+                    tr('退出登录', 'Sign out', '登出', 'ログアウト', '로그아웃'),
                     logout,
                     divider: true,
                     trailing: SvgPicture.asset(
@@ -777,7 +1002,7 @@ class _ProfileState extends ConsumerState<ProfilePage> {
                     ),
                   ),
                   row(
-                    tr('注销账号', 'Cancel account'),
+                    tr('注销账号', 'Cancel account', '註銷帳號', 'アカウント削除', '계정 삭제'),
                     () => logout(cancelAccount: true),
                   ),
                 ],
@@ -789,9 +1014,9 @@ class _ProfileState extends ConsumerState<ProfilePage> {
                   final uid = account.session?.uid;
                   final fields = [
                     if (version != null && version.isNotEmpty)
-                      "${tr('版本号', 'Version')} $version",
+                      "${tr('版本号', 'Version', '版本號', 'バージョン', '버전')} $version",
                     if (uid != null && uid.isNotEmpty)
-                      "${tr('用户 ID', 'User ID')} $uid",
+                      "${tr('用户 ID', 'User ID', '使用者 ID', 'ユーザー ID', '사용자 ID')} $uid",
                   ];
                   return Text(
                     fields.join('  ·  '),
@@ -810,6 +1035,76 @@ class _ProfileState extends ConsumerState<ProfilePage> {
       ),
     );
   }
+}
+
+class _ProfileMembershipCard extends StatelessWidget {
+  const _ProfileMembershipCard({required this.status});
+
+  final String status;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: ColoredBox(
+        color: const Color(0xff710014),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: Image.asset(
+                'assets/onboarding/membership-wine.png',
+                fit: BoxFit.fill,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(18),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'ViiTorCam Plus→',
+                          style: TextStyle(
+                            color: Color(0xfff0d7af),
+                            fontSize: 14,
+                            height: 20 / 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          status,
+                          style: const TextStyle(
+                            color: Color(0xffe6cba5),
+                            fontSize: 12,
+                            height: 14 / 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 50),
+                ],
+              ),
+            ),
+            Positioned(
+              right: 18,
+              top: 0,
+              bottom: 0,
+              child: Center(
+                child: Image.asset(
+                  'assets/onboarding/membership-mark.png',
+                  width: 50,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 class SavedPhotoPlanPage extends StatefulWidget {
@@ -942,14 +1237,7 @@ class ProfileToolsPage extends ConsumerWidget {
               enableGinMembership && !appleSubscriptionsEnabled
                   ? '会员联调'
                   : '会员订阅',
-              () => Navigator.of(c).push(
-                MaterialPageRoute<void>(
-                  builder: (_) =>
-                      enableGinMembership && !appleSubscriptionsEnabled
-                      ? const MembershipPage()
-                      : const AppleSubscriptionPage(),
-                ),
-              ),
+              () => _openMembership(c),
             ),
         ],
       ),
@@ -1077,7 +1365,7 @@ class PlanDetail extends ConsumerWidget {
               ),
               title: Text(Pose.find(row['pose'] as String)!.title),
               trailing: const Icon(Icons.camera_alt_outlined),
-              onTap: () => c.push('/camera/${row['pose']}?plan=$id'),
+              onTap: () => openPose(c, Pose.find(row['pose'] as String)!, guide: true, plan: id),
             ),
         ],
       ),

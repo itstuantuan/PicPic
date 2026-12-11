@@ -1,3 +1,6 @@
+import 'features/home_strings.dart';
+import 'features/language_settings.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -41,12 +44,30 @@ class HomeTabBar extends StatelessWidget {
     final content = SizedBox(
       width: 84,
       height: 44,
-      child: Center(
-        child: SvgPicture.asset(
-          'assets/onboarding/nav-$asset.svg',
-          width: 24,
-          height: 34,
-        ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          ClipRect(
+            child: Align(
+              alignment: Alignment.topCenter,
+              heightFactor: 24 / 34,
+              child: SvgPicture.asset(
+                'assets/onboarding/nav-$asset.svg',
+                width: 24,
+                height: 34,
+              ),
+            ),
+          ),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 9,
+              height: 1.1,
+              fontWeight: FontWeight.w600,
+              color: ink,
+            ),
+          ),
+        ],
       ),
     );
     return Semantics(
@@ -56,7 +77,9 @@ class HomeTabBar extends StatelessWidget {
       child: InkWell(
         customBorder: const StadiumBorder(),
         onTap: onTap,
-        child: selected ? glass(content, selected: true) : content,
+        child: ExcludeSemantics(
+          child: selected ? glass(content, selected: true) : content,
+        ),
       ),
     );
   }
@@ -73,20 +96,23 @@ class HomeTabBar extends StatelessWidget {
         child: OverflowBox(
           minHeight: 56,
           maxHeight: 72,
-          child: _NativeBarHost(bar: this),
+          child: ValueListenableBuilder(
+            valueListenable: appLanguage,
+            builder: (_, lang, _) => _NativeBarHost(bar: this, language: lang),
+          ),
         ),
       ),
     ),
   );
 
-  Widget fallback() => Row(
+  Widget fallback(AppLanguage lang) => Row(
     mainAxisAlignment: MainAxisAlignment.center,
     children: [
       glass(
         SizedBox.square(
           dimension: 56,
           child: IconButton(
-            tooltip: '打开相机',
+            tooltip: lang.openCamera,
             onPressed: onCamera,
             icon: SvgPicture.asset(
               'assets/onboarding/nav-camera.svg',
@@ -103,9 +129,9 @@ class HomeTabBar extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              tab('姿势', 'poses', !profileSelected, onPoses),
+              tab(lang.posesTab, 'poses', !profileSelected, onPoses),
               const SizedBox(width: 6),
-              tab('我的', 'profile', profileSelected, onProfile),
+              tab(lang.profileTab, 'profile', profileSelected, onProfile),
             ],
           ),
         ),
@@ -115,7 +141,8 @@ class HomeTabBar extends StatelessWidget {
 }
 
 class _NativeBarHost extends StatefulWidget {
-  const _NativeBarHost({required this.bar});
+  const _NativeBarHost({required this.bar, required this.language});
+  final AppLanguage language;
   final HomeTabBar bar;
   @override
   State<_NativeBarHost> createState() => _NativeBarHostState();
@@ -171,12 +198,17 @@ class _NativeBarHostState extends State<_NativeBarHost> {
           width: 270,
           height: 72,
           child: UiKitView(
-            key: ValueKey(widget.bar.profileSelected),
+            key: ValueKey((widget.bar.profileSelected, widget.language)),
             viewType: type,
-            creationParams: {'profileSelected': widget.bar.profileSelected},
+            creationParams: {
+              'profileSelected': widget.bar.profileSelected,
+              'poses': widget.language.posesTab,
+              'profile': widget.language.profileTab,
+              'camera': widget.language.openCamera,
+            },
             creationParamsCodec: const StandardMessageCodec(),
             onPlatformViewCreated: attach,
           ),
         )
-      : widget.bar.fallback();
+      : widget.bar.fallback(widget.language);
 }

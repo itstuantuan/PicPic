@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flutter/foundation.dart';
@@ -12,7 +13,15 @@ import 'package:in_app_purchase_storekit/in_app_purchase_storekit.dart';
 import 'package:in_app_purchase_storekit/store_kit_2_wrappers.dart';
 
 import '../../core/config/app_env.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import '../auth/account_service.dart' show loginTermsUrl, loginPrivacyUrl;
+import '../auth/agreement_link.dart';
 import 'membership_api.dart';
+
+import '../language_settings.dart';
+import 'subscription_strings.dart';
+
+part 'subscription_paywall.dart';
 
 const storeOnly = kDebugMode && bool.fromEnvironment('APPLE_STORE_ONLY');
 const monthlyProductId = 'com.poseguide.viitorcam.membership.monthly.v2';
@@ -55,9 +64,15 @@ class AppleSubscriptions extends ChangeNotifier {
         report('暂时无法读取 App Store 交易，请重试。');
       },
     );
-    unawaited(refresh(checkUnfinished: true));
+    initialLoad = refresh(checkUnfinished: true);
   }
 
+  late final Future<void> initialLoad;
+  bool transactionsChecked = false;
+  final awaitingApproval = <String>{};
+  bool get transactionPending => purchasing || purchaseProduct != null ||
+      awaitingApproval.isNotEmpty || _paidProducts.isNotEmpty ||
+      pending.values.any((p) => p is! SK2PurchaseDetails || !isExpired(p));
   final MembershipApi? api;
   final InAppPurchase store;
   final Future<List<SK2Transaction>> Function() loadUnfinished;
@@ -77,7 +92,7 @@ class AppleSubscriptions extends ChangeNotifier {
   Timer? reconnect;
   bool? membershipActive;
   String? activeProduct;
-  int? grantStart, grantEnd;
+  int? grantStart, grantEnd, expiredAt;
   int? lastBillStatus;
   String intentKey(String product) =>
       'apple.purchase.intent.$accountToken.$product';
@@ -128,9 +143,13 @@ class AppleSubscriptions extends ChangeNotifier {
     final intentPrefix = accountToken == null
         ? null
         : 'apple.purchase.intent.$accountToken.';
+    final unresolvedPrefix = accountToken == null
+        ? null
+        : 'apple.unresolved.$accountToken.';
     for (final name in prefs.getKeys().toList()) {
       if (name.startsWith(_receiptPrefix) ||
-          (intentPrefix != null && name.startsWith(intentPrefix))) {
+          (intentPrefix != null && name.startsWith(intentPrefix)) ||
+          (unresolvedPrefix != null && name.startsWith(unresolvedPrefix))) {
         await prefs.remove(name);
       }
     }
@@ -176,7 +195,8 @@ class AppleSubscriptions extends ChangeNotifier {
 
   bool canBuy(String product) =>
       purchaseProduct == null &&
-      !_paidProducts.containsValue(product) &&
+      awaitingApproval.isEmpty &&
+      _paidProducts.isEmpty &&
       (membershipActive != true || isUpgrade(product));
 
   void listenForCallbacks() {
@@ -204,17 +224,30 @@ class AppleSubscriptions extends ChangeNotifier {
 
   int _statusVersion = 0;
 
-  Future<void> readMembershipOnEntry() async {
+  Future<bool?> verifyPaywallEntry() async {
+    await initialLoad;
+    if (closed) return null;
+    if (!storeOnly && !purchasing) await refresh(checkUnfinished: true);
+    final active = await readMembershipOnEntry();
+    await queue;
+    if (closed || loading || (!storeOnly && (!transactionsChecked || active == null))) return null;
+    return membershipActive ?? (storeOnly ? false : null);
+  }
+
+  Future<bool?> readMembershipOnEntry() async {
     final client = api;
-    if (closed || client == null) return;
+    if (closed || client == null) return null;
     final version = ++_statusVersion;
     try {
       final state = await client.status();
-      if (!closed && version == _statusVersion) _applyStatus(state);
+      if (closed) return null;
+      if (version == _statusVersion) _applyStatus(state);
+      return membershipActive;
     } catch (_) {
       if (!closed && version == _statusVersion && membershipActive == null) {
         report('暂时无法读取会员状态。');
       }
+      return null;
     }
   }
 
@@ -225,6 +258,7 @@ class AppleSubscriptions extends ChangeNotifier {
     lastBillStatus = state['lastStatus'] as int?;
     grantStart = state['startAt'] as int?;
     grantEnd = state['endAt'] as int?;
+    expiredAt = state['expiredAt'] as int?;
     if (membershipActive == true) {
       // 购买还在进行时保留提示，否则界面会闪一下又变回空的。
       if (!purchasing) {
@@ -333,11 +367,52 @@ class AppleSubscriptions extends ChangeNotifier {
     }
     if (closed) return;
     debugPrint('[IAP] history unresolved=$unresolved');
-    if (unresolved.isNotEmpty) {
-      report('旧交易尚未核实，请联系客服核对苹果交易号：${unresolved.join('、')}');
-    } else {
+    if (unresolved.isEmpty) {
       report('已处理过期的苹果交易。');
+      return;
     }
+    // 过期且连续多次拿不到凭据的交易继续压在 StoreKit 里，会挡住之后的购买。
+    // 第三次仍对不上账就结束它，并把交易号留在提示里。
+    final prefs = await SharedPreferences.getInstance();
+    final kept = <String>[];
+    final cleared = <String>[];
+    for (final id in unresolved) {
+      // Keep confirmed payments until delivery or revocation has been verified.
+      if (_paidProducts.containsKey(id)) {
+        kept.add(id);
+        continue;
+      }
+      final counter = 'apple.unresolved.$accountToken.$id';
+      final attempts = (prefs.getInt(counter) ?? 0) + 1;
+      final purchase = pending[id];
+      if (attempts < 3 || purchase == null) {
+        await prefs.setInt(counter, attempts);
+        kept.add(id);
+        continue;
+      }
+      try {
+        if (purchase.pendingCompletePurchase) {
+          await store.completePurchase(purchase);
+        }
+      } catch (_) {
+        await prefs.setInt(counter, attempts);
+        kept.add(id);
+        continue;
+      }
+      await prefs.remove(counter);
+      await forgetPaid(id);
+      pending.remove(id);
+      seen.add(id);
+      cleared.add(id);
+    }
+    final notes = <String Function()>[];
+    if (cleared.isNotEmpty) {
+      notes.add(() => subscriptionText('已结束无法核实的旧交易：@，如确已付款请联系客服核对', cleared.join('、')));
+    }
+    if (kept.isNotEmpty) {
+      notes.add(() => subscriptionText('旧交易尚未核实，请联系客服核对苹果交易号：@', kept.join('、')));
+    }
+    report('', details: () => notes.map((note) => note()).join(appLanguage.value == AppLanguage.simplified ? '；' : '\n'));
   }
 
   Future<void> finishDelivered() async {
@@ -381,22 +456,32 @@ class AppleSubscriptions extends ChangeNotifier {
   }
 
   String _message = '';
+  String Function()? _messageDetails;
   String get message {
-    if (_paidProducts.isEmpty) return _message;
+    if (_paidProducts.isEmpty) return _messageDetails?.call() ?? subscriptionText(_message);
     final ids = _paidProducts.keys.join('、');
     if (_failedReceipts.isNotEmpty || lastBillStatus == 6) {
-      return '苹果付款已成功，会员开通失败，请勿重复付款。请联系客服并提供苹果交易号：$ids';
+      return subscriptionText('苹果付款已成功，会员开通失败，请勿重复付款。请联系客服并提供苹果交易号：@', ids);
     }
     if (lastBillStatus == 5) {
-      return '苹果付款已成功，计费已通知退款。请勿重复付款，请联系支持核对原单。苹果交易号：$ids';
+      return subscriptionText('苹果付款已成功，计费已通知退款。请勿重复付款，请联系支持核对原单。苹果交易号：@', ids);
     }
-    return '苹果付款已成功，等待计费确认，请勿重复付款。苹果交易号：$ids';
+    return subscriptionText('苹果付款已成功，等待计费确认，请勿重复付款。苹果交易号：@', ids);
   }
 
   bool loading = false;
   bool purchasing = false;
   String? purchaseProduct;
   bool closed = false;
+
+  /// App Store 迟迟不回结果时的兜底，避免购买按钮被永久锁死。
+  Timer? purchaseTimeout;
+  static const purchaseTimeoutDuration = Duration(seconds: 120);
+
+  void _stopPurchaseTimer() {
+    purchaseTimeout?.cancel();
+    purchaseTimeout = null;
+  }
 
   int? tierOf(String product) => _tiers[product];
 
@@ -430,15 +515,17 @@ class AppleSubscriptions extends ChangeNotifier {
     return target != null && current != null && target < current;
   }
 
-  void report(String value) {
+  void report(String value, {String Function()? details}) {
     if (closed) return;
     _message = value;
+    _messageDetails = details;
     notifyListeners();
   }
 
   Future<void> refresh({bool checkUnfinished = false}) async {
     if (loading || closed) return;
     loading = true;
+    if (checkUnfinished) transactionsChecked = false;
     report('正在读取订阅…');
     try {
       if (storeOnly) {
@@ -474,7 +561,7 @@ class AppleSubscriptions extends ChangeNotifier {
       if (result?.error != null) throw StateError('store query failed');
       products = result?.productDetails ?? [];
       if (closed) return;
-      if (message == '正在读取订阅…') report('');
+      if (_paidProducts.isEmpty && _message == '正在读取订阅…') report('');
       queue = queue
           .then((_) async {
             if (closed) return;
@@ -512,6 +599,7 @@ class AppleSubscriptions extends ChangeNotifier {
               await process(p);
             }
             await finishHistorical();
+            if (checkUnfinished) transactionsChecked = true;
           })
           .catchError((Object _) {
             report('未能读取苹果交易，请稍后恢复购买。');
@@ -531,47 +619,59 @@ class AppleSubscriptions extends ChangeNotifier {
     await prefs.remove(intentKey(product.id));
   }
 
-  Future<void> start([ProductDetails? product]) async {
+  Future<String?> start([ProductDetails? product]) async {
     if (purchasing ||
         closed ||
         (product != null && (loading || !canBuy(product.id)))) {
-      return;
+      return null;
     }
     if (!storeOnly && accountToken == null) {
       await refresh(checkUnfinished: true);
-      return;
+      return null;
     }
     if (product != null) {
       purchaseProduct = product.id;
       lastBillStatus = null;
     }
     purchasing = true;
+    _stopPurchaseTimer();
+    purchaseTimeout = Timer(purchaseTimeoutDuration, () {
+      if (closed || !purchasing) return;
+      purchasing = false;
+      purchaseProduct = null;
+      report('未收到 App Store 的支付结果，可以重新尝试。');
+      notifyListeners();
+    });
     report('等待 App Store 确认…');
     try {
       if (product == null) {
         await store.restorePurchases();
-        if (closed) return;
-        final entitlements = storeOnly
-            ? <SK2Transaction>[]
-            : await loadEntitlements();
-        final subscriptions = entitlements.where(
-          (tx) => numbers.containsKey(tx.productId),
-        );
-        final onlyOtherAccounts =
-            subscriptions.isNotEmpty &&
-            subscriptions.every(
-              (tx) =>
-                  tx.appAccountToken != null &&
-                  tx.appAccountToken!.toLowerCase() != accountToken,
-            );
-        purchasing = false;
-        if (onlyOtherAccounts) {
-          report('可恢复的订阅关联了其他 ViiTor Cam 账号。请登录购买时使用的账号恢复订阅。');
-        } else if (_message == '等待 App Store 确认…') {
-          report('已查询可恢复的购买。');
-        } else if (!closed) {
-          notifyListeners();
+        if (closed) return null;
+        final entitlements = await loadEntitlements();
+        if (closed) return null;
+        final subscriptions = entitlements.where((tx) => storeOnly
+            ? tx.productId == monthlyProductId
+            : numbers.containsKey(tx.productId));
+        String result;
+        if (subscriptions.isEmpty) {
+          result = '没有可恢复的有效订阅。';
+        } else if (storeOnly) {
+          result = '恢复成功';
+        } else if (subscriptions.every((tx) => tx.appAccountToken != null &&
+            tx.appAccountToken!.toLowerCase() != accountToken)) {
+          result = '可恢复的订阅关联了其他 ViiTor Cam 账号。请登录购买时使用的账号恢复订阅。';
+        } else {
+          await readMembershipOnEntry();
+          if (closed) return null;
+          final confirmed = membershipActive == true && subscriptions.any((tx) =>
+              tx.appAccountToken?.toLowerCase() == accountToken &&
+              numbers[tx.productId] == activeProduct);
+          result = confirmed ? '恢复成功' : '已查询到订阅，等待会员权益确认。';
         }
+        purchasing = false;
+        _stopPurchaseTimer();
+        report(result == '恢复成功' ? '' : result);
+        return result;
       } else {
         if (!storeOnly) {
           final prefs = await SharedPreferences.getInstance();
@@ -581,7 +681,7 @@ class AppleSubscriptions extends ChangeNotifier {
           )) {
             throw StateError('purchase intent unavailable');
           }
-          if (closed) return;
+          if (closed) return null;
         }
         if (!await store.buyNonConsumable(
           purchaseParam: PurchaseParam(
@@ -608,7 +708,7 @@ class AppleSubscriptions extends ChangeNotifier {
           report('Apple 账号还有未处理完的月卡交易，本次未发起新购买。如需核对旧交易，请联系客服。');
         }
       } else {
-        report('App Store 请求失败（${error.code}），请稍后重试。');
+        report('', details: () => subscriptionText('App Store 请求失败（@），请稍后重试。', error.code));
       }
     } catch (error) {
       purchasing = false;
@@ -616,11 +716,13 @@ class AppleSubscriptions extends ChangeNotifier {
       debugPrint('StoreKit ${product?.id ?? 'restore'}: ${error.runtimeType}');
       report('无法发起购买或恢复，请重试。');
     }
+    return null;
   }
 
   Future<void> process(PurchaseDetails p) async {
     if (closed) return;
     debugPrint('[IAP] process ${p.productID} ${p.status} ${p.purchaseID}');
+    if (p.status != PurchaseStatus.pending) _stopPurchaseTimer();
     final owner = p is SK2PurchaseDetails
         ? p.appAccountToken?.toLowerCase()
         : null;
@@ -629,9 +731,11 @@ class AppleSubscriptions extends ChangeNotifier {
       return;
     }
     if (p.status == PurchaseStatus.pending) {
+      awaitingApproval.add(p.productID);
       report('交易等待 App Store 确认。');
       return;
     }
+    awaitingApproval.remove(p.productID);
     final matchesPurchase =
         purchaseProduct == p.productID && p.status != PurchaseStatus.restored;
     if (matchesPurchase || purchaseProduct == null) purchasing = false;
@@ -653,7 +757,7 @@ class AppleSubscriptions extends ChangeNotifier {
     }
     if (storeOnly) {
       if (p.productID == monthlyProductId) {
-        report('App Store 已返回交易 $key，等待后续服务端验证。');
+        report('', details: () => subscriptionText('App Store 已返回交易 @，等待后续服务端验证。', key));
       }
       return;
     }
@@ -681,7 +785,7 @@ class AppleSubscriptions extends ChangeNotifier {
         }
         seen.add(key);
         pending.remove(key);
-        report('苹果已撤销这笔交易。苹果交易号：$key');
+        report('', details: () => subscriptionText('苹果已撤销这笔交易。苹果交易号：@', key));
         return;
       }
     }
@@ -740,9 +844,14 @@ class AppleSubscriptions extends ChangeNotifier {
       }
       if (closed) return;
       if (result == AppleConfirmation.otherAccount) {
+        try {
+          if (p.pendingCompletePurchase) await store.completePurchase(p);
+        } catch (_) {
+          // 结束失败会留给下一次启动重投，这里继续往下走。
+        }
         await forgetPaid(key);
         pending.remove(key);
-        report('这笔交易属于其他账号。');
+        report('这笔交易属于其他账号，已结束本机的这笔交易。请换回原账号使用「恢复购买」。');
         return;
       }
       if (result == AppleConfirmation.accepted) handedOff.add(key);
@@ -755,9 +864,7 @@ class AppleSubscriptions extends ChangeNotifier {
     } catch (_) {
       if (!closed) {
         report(
-          membershipActive == true && activeProduct == number
-              ? ''
-              : '提交结果暂未确认，请保留交易号 $key。',
+          '', details: membershipActive == true && activeProduct == number ? null : () => subscriptionText('提交结果暂未确认，请保留交易号 @。', key),
         );
       }
       seen.remove(key);
@@ -770,6 +877,7 @@ class AppleSubscriptions extends ChangeNotifier {
   @override
   void dispose() {
     closed = true;
+    _stopPurchaseTimer();
     reconnect?.cancel();
     events?.cancel();
     listener.cancel();
@@ -812,85 +920,51 @@ class _MembershipPageEntryState extends State<MembershipPageEntry> {
   Widget build(BuildContext context) => widget.child;
 }
 
-class AppleSubscriptionPage extends StatelessWidget {
-  const AppleSubscriptionPage({super.key});
+enum _WallDesign { membership, onboarding, pose, filter }
+
+class AppleSubscriptionPage extends _SubscriptionScreen {
+  const AppleSubscriptionPage({super.key}) : super(design: _WallDesign.membership);
+}
+
+class OnboardingSubscriptionPage extends _SubscriptionScreen {
+  const OnboardingSubscriptionPage({super.key}) : super(design: _WallDesign.onboarding);
+}
+
+class PoseSubscriptionPage extends _SubscriptionScreen {
+  const PoseSubscriptionPage({super.key}) : super(design: _WallDesign.pose);
+}
+
+class FilterSubscriptionPage extends _SubscriptionScreen {
+  const FilterSubscriptionPage({super.key}) : super(design: _WallDesign.filter, example: 'assets/street.jpg');
+}
+
+abstract class _SubscriptionScreen extends StatelessWidget {
+  const _SubscriptionScreen({super.key, required this.design, this.example});
+  final _WallDesign design;
+  final String? example;
   @override
   Widget build(BuildContext context) {
+    return ValueListenableBuilder(valueListenable: appLanguage, builder: (context, language, _) => screen(context));
+  }
+  Widget screen(BuildContext context) {
     final sub = context
         .dependOnInheritedWidgetOfExactType<AppleSubscriptionScope>()
         ?.notifier;
     if (sub == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('会员订阅')),
-        body: const Center(child: Text('订阅尚未开放')),
+        appBar: AppBar(title: Text(subscriptionText('会员权益与管理'))),
+        body: Center(child: Text(subscriptionText('订阅尚未开放'))),
       );
     }
-    final busy = sub.loading || sub.purchasing;
-    return MembershipPageEntry(
-      child: Scaffold(
-        appBar: AppBar(title: const Text('会员订阅')),
-        body: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            if (sub.membershipActive != null)
-              Text(
-                sub.membershipActive!
-                    ? _activePlanLabel(sub)
-                    : '当前未开通会员',
-              ),
-            if (sub.message.isNotEmpty) Text(sub.message),
-            if (!sub.loading && sub.products.isEmpty) const Text('暂无可售订阅'),
-            for (final product in sub.products)
-              ListTile(
-                title: Text(product.title),
-                subtitle: Text(
-                  sub.isUpgrade(product.id)
-                      ? '${product.price} · 升级后立即生效，剩余时间由 Apple 按比例退还'
-                      : product.price,
-                ),
-                trailing: sub.canBuy(product.id)
-                    ? TextButton(
-                        onPressed: busy ? null : () => sub.start(product),
-                        child: Text(sub.isUpgrade(product.id) ? '升级' : '订阅'),
-                      )
-                    : sub.isCurrentPlan(product.id)
-                    ? const Text('当前套餐')
-                    : null,
-              ),
-            if (sub.membershipActive == true &&
-                !sub.products.any((product) => sub.canBuy(product.id)))
-              const Text('更换套餐或取消请在 App Store 的「管理订阅」中操作。'),
-            // 联调用：即使购买流程卡住也要能点，否则无法自救。
-            if (kDebugMode)
-              TextButton(
-                onPressed: () => sub.clearLocalPurchases(),
-                child: const Text('清除本地交易记录'),
-              ),
-            if (kDebugMode)
-              TextButton(
-                onPressed: () => sub.discardUnfinishedTransactions(),
-                child: const Text('结束未完成的苹果交易'),
-              ),
-            TextButton(
-              onPressed: busy ? null : () => sub.start(),
-              child: const Text('恢复购买'),
-            ),
-            TextButton(
-              onPressed: busy ? null : () => sub.refresh(checkUnfinished: true),
-              child: const Text('刷新'),
-            ),
-          ],
-        ),
-      ),
-    );
+    return _SubscriptionPaywall(key: ObjectKey(sub), sub: sub, sales: design != _WallDesign.membership, intro: design == _WallDesign.onboarding, example: example);
   }
 }
 
 String _activePlanLabel(AppleSubscriptions sub) {
   final title = sub.activeProductTitle;
   final end = sub.grantEnd;
-  if (title == null) return '会员有效';
-  return end == null ? '当前套餐：$title' : '当前套餐：$title，有效期至 ${_day(end)}';
+  if (title == null) return subscriptionText('会员有效');
+  return subscriptionText('当前套餐：@', title) + (end == null ? '' : subscriptionText('，有效期至 @', _day(end)));
 }
 
 String _day(int millis) {

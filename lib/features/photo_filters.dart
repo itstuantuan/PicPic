@@ -8,7 +8,7 @@ import 'package:image/image.dart' as img;
 import 'filter_recipe.dart';
 
 class PhotoFilter {
-  const PhotoFilter._(this.label, this.lut, [this.recipe]);
+  const PhotoFilter._(this.label, this.lut, [this.recipe, this.free = true]);
 
   static const original = PhotoFilter._('原图', null);
 
@@ -22,11 +22,13 @@ class PhotoFilter {
           entry['recipe'] is Map<String, dynamic>
               ? FilterRecipe(entry['recipe'] as Map<String, dynamic>)
               : null,
+          entry['free'] == true,
         ),
       ),
     );
   }
 
+  final bool free;
   final String label;
   final String? lut;
   final FilterRecipe? recipe;

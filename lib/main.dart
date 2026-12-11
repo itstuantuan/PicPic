@@ -1,3 +1,5 @@
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'features/language_settings.dart';
 import 'core/app_log.dart';
 import 'core/client_analytics.dart';
 
@@ -31,7 +33,7 @@ Widget statusBarForTheme(BuildContext context, Widget? child) =>
       value: Theme.of(context).brightness == Brightness.dark
           ? SystemUiOverlayStyle.light
           : SystemUiOverlayStyle.dark,
-      child: child!,
+      child: ValueListenableBuilder(valueListenable: appLanguage, child: child, builder: (context, lang, subtree) => Localizations.override(context: context, locale: lang.locale, delegates: GlobalMaterialLocalizations.delegates, child: subtree!)),
     );
 
 Future<void> main() async {
@@ -44,6 +46,12 @@ Future<void> main() async {
   } on Exception {
     // Allow launch when device storage is temporarily unavailable.
   }
+  try {
+    await loadAppLanguage();
+  } on Exception {
+    // Keep the default language when device storage is unavailable.
+  }
+  String? freshLogin;
   runApp(
     MaterialApp(
       debugShowCheckedModeBanner: false,
@@ -65,11 +73,15 @@ Future<void> main() async {
         child: AuthGate(
           service: account,
           showOnboarding: showIntro,
+          onInteractiveLogin: (value) => freshLogin = value.uid,
           builder: (logout, unauthorized) {
             final session = account.session!;
+            final interactive = freshLogin == session.uid;
+            freshLogin = null;
             return AccountWorkspace(
               key: ValueKey(session.uid),
               session: session,
+              interactiveLogin: interactive,
               logout: logout,
               unauthorized: unauthorized,
             );
@@ -84,9 +96,11 @@ class AccountWorkspace extends StatefulWidget {
   const AccountWorkspace({
     super.key,
     required this.session,
+    this.interactiveLogin = false,
     required this.logout,
     required this.unauthorized,
   });
+  final bool interactiveLogin;
   final AccountSession session;
   final VoidCallback logout, unauthorized;
   @override
@@ -94,12 +108,14 @@ class AccountWorkspace extends StatefulWidget {
 }
 
 class _AccountWorkspaceState extends State<AccountWorkspace> {
+  late final bool interactiveLogin;
   AppleSubscriptions? subscriptions;
   late final api = BusinessApi.forSession(account.businessToken ?? '');
   late final Future<Database> database = open();
   @override
   void initState() {
     super.initState();
+    interactiveLogin = widget.interactiveLogin;
     if (appleSubscriptionsEnabled) {
       subscriptions = AppleSubscriptions(
         account.businessToken ?? '',
@@ -155,7 +171,7 @@ class _AccountWorkspaceState extends State<AccountWorkspace> {
           businessProvider.overrideWithValue(api),
           logoutProvider.overrideWithValue(widget.logout),
         ],
-        child: const PicPic(),
+        child: PicPic(interactiveLogin: interactiveLogin),
       );
     },
   );
@@ -164,8 +180,10 @@ class _AccountWorkspaceState extends State<AccountWorkspace> {
 class PicPic extends StatefulWidget {
   const PicPic({
     super.key,
+    this.interactiveLogin = false,
     this.demo = const bool.fromEnvironment('PICPIC_DEMO'),
   });
+  final bool interactiveLogin;
   final bool demo;
   @override
   State<PicPic> createState() => _PicPicState();
@@ -213,7 +231,7 @@ class _PicPicState extends State<PicPic> {
             ),
         branches: [
           for (final (path, page) in <(String, Widget)>[
-            ('/', const HomePage()),
+            ('/', HomePage(interactiveLogin: widget.interactiveLogin)),
             ('/me', const ProfilePage()),
           ])
             StatefulShellBranch(
@@ -348,6 +366,7 @@ class _ShootPageState extends ConsumerState<ShootPage> {
 
   @override
   Widget build(BuildContext context) => Viewfinder(
+    showFilterControls: true,
     demo: widget.demo,
     acquireCamera: widget.acquireCamera,
     initial: widget.pose,
