@@ -47,7 +47,6 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   Timer? renewal;
   DateTime? renewAt;
   DateTime? lastUnauthorizedRenewal;
-  bool sessionRejected = false;
 
   void renew() {
     renewal?.cancel();
@@ -65,7 +64,11 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         now.difference(previous) < const Duration(minutes: 1)) {
       renewal?.cancel();
       renewAt = null;
-      setState(() => sessionRejected = true);
+      lastUnauthorizedRenewal = null;
+      setState(() {
+        profileSaved = true;
+        session = Future.value(null);
+      });
       return;
     }
     lastUnauthorizedRenewal = now;
@@ -90,7 +93,14 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   Future<AccountSession?> verify(AccountSession value) async {
     renewal?.cancel();
     renewAt = null;
-    final result = await widget.service.verifySession(value);
+    AccountSession? result;
+    try {
+      result = await widget.service.verifySession(value);
+    } catch (_) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      if (!mounted) return null;
+      result = await widget.service.verifySession(value);
+    }
     final lifetime = widget.service.businessLifetime;
     if (mounted && result != null && lifetime != null) {
       const monthlyInterval = Duration(days: 30);
@@ -146,20 +156,6 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       if (state.connectionState != ConnectionState.done) {
         return const Scaffold(body: Center(child: CircularProgressIndicator()));
       }
-      if (state.hasError || sessionRejected) {
-        return Scaffold(
-          body: Center(
-            child: TextButton(
-              onPressed: () => setState(() {
-                sessionRejected = false;
-                lastUnauthorizedRenewal = null;
-                session = restore();
-              }),
-              child: const Text('无法验证登录状态，点击重试'),
-            ),
-          ),
-        );
-      }
       if (state.hasData) {
         final source = session;
         return KeyedSubtree(
@@ -167,7 +163,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
           child: widget.builder(logout, () => unauthorized(source)),
         );
       }
-      if (widget.showOnboarding && !profileSaved) {
+      if (widget.showOnboarding && !profileSaved && !state.hasError) {
         return OnboardingLoginFlow(
           service: widget.service,
           onLogin: (value) {

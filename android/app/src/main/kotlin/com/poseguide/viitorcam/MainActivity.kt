@@ -14,11 +14,25 @@ class MainActivity : FlutterActivity() {
     private val callbacks by lazy { CallbackManager.Factory.create() }
     private var pending: MethodChannel.Result? = null
 
+    private var cameraPermissionReply: MethodChannel.Result? = null
+    private val cameraPermissionCode = 31842
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "viitorcam/settings")
             .setMethodCallHandler { call, result ->
-                if (call.method == "cameraPermissionStatus") {
+                if (call.method == "requestInitialCameraPermission") {
+                    val camera = android.Manifest.permission.CAMERA
+                    val prefs = getSharedPreferences("media_permissions", MODE_PRIVATE)
+                    if (checkSelfPermission(camera) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+                        prefs.getBoolean("camera_requested", false) || cameraPermissionReply != null) {
+                        result.success(null)
+                    } else {
+                        cameraPermissionReply = result
+                        prefs.edit().putBoolean("camera_requested", true).apply()
+                        requestPermissions(arrayOf(camera), cameraPermissionCode)
+                    }
+                } else if (call.method == "cameraPermissionStatus") {
                     val camera = android.Manifest.permission.CAMERA
                     val prefs = getSharedPreferences("media_permissions", MODE_PRIVATE)
                     val granted = checkSelfPermission(camera) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -68,6 +82,14 @@ class MainActivity : FlutterActivity() {
         val result = pending
         pending = null
         result?.success(token)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == cameraPermissionCode) {
+            cameraPermissionReply?.success(null)
+            cameraPermissionReply = null
+        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

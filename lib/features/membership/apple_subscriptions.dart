@@ -43,6 +43,9 @@ class AppleSubscriptions extends ChangeNotifier {
     listener = store.purchaseStream.listen(
       (updates) {
         for (final purchase in updates) {
+          debugPrint(
+            '[IAP] event ${purchase.productID} ${purchase.status} ${purchase.purchaseID}',
+          );
           queue = queue.then((_) => process(purchase));
         }
       },
@@ -63,6 +66,9 @@ class AppleSubscriptions extends ChangeNotifier {
   Future<void> queue = Future.value();
   Map<String, String> numbers = {};
   List<ProductDetails> products = [];
+
+  /// App Store Connect 的订阅级别，数字越小越高级。未下发的商品不参与档位比较。
+  final _tiers = <String, int>{};
   final pending = <String, PurchaseDetails>{};
   final handedOff = <String>{};
   final seen = <String>{};
@@ -114,8 +120,64 @@ class AppleSubscriptions extends ChangeNotifier {
     _failedReceipts.remove(id);
   }
 
+  // 未开通会员时任何档位都能买；已开通会员时只允许升到更高档位，换档由 Apple 立即生效。
+  /// 清掉本地保存的苹果交易号与购买意图，用于联调时摆脱卡住的旧记录。
+  /// 不影响 StoreKit 自身的未完成交易，也不改动服务端权益。
+  Future<void> clearLocalPurchases() async {
+    final prefs = await SharedPreferences.getInstance();
+    final intentPrefix = accountToken == null
+        ? null
+        : 'apple.purchase.intent.$accountToken.';
+    for (final name in prefs.getKeys().toList()) {
+      if (name.startsWith(_receiptPrefix) ||
+          (intentPrefix != null && name.startsWith(intentPrefix))) {
+        await prefs.remove(name);
+      }
+    }
+    _paidProducts.clear();
+    _failedReceipts.clear();
+    pending.clear();
+    seen.clear();
+    handedOff.clear();
+    purchasing = false;
+    purchaseProduct = null;
+    lastBillStatus = null;
+    report('已清除本地交易记录。');
+    notifyListeners();
+  }
+
+  /// 联调用：强制结束 StoreKit 里遗留的未完成交易。
+  /// 否则同一商品再次购买会被 storekit_duplicate_product_object 拦住。
+  /// 只清理本机记录，不改动服务端权益。
+  Future<void> discardUnfinishedTransactions() async {
+    for (final purchase in pending.values.toList()) {
+      try {
+        if (purchase.pendingCompletePurchase) {
+          await store.completePurchase(purchase);
+        }
+      } catch (_) {
+        // 单笔失败不影响其它交易，留着下次再处理。
+      }
+    }
+    pending.clear();
+    seen.clear();
+    handedOff.clear();
+    _paidProducts.clear();
+    _failedReceipts.clear();
+    purchasing = false;
+    purchaseProduct = null;
+    final prefs = await SharedPreferences.getInstance();
+    for (final name in prefs.getKeys().toList()) {
+      if (name.startsWith(_receiptPrefix)) await prefs.remove(name);
+    }
+    report('已结束本地遗留的苹果交易。');
+    notifyListeners();
+  }
+
   bool canBuy(String product) =>
-      showSubscribe && !_paidProducts.containsValue(product);
+      purchaseProduct == null &&
+      !_paidProducts.containsValue(product) &&
+      (membershipActive != true || isUpgrade(product));
 
   void listenForCallbacks() {
     if (closed || events != null || api == null || api!.unauthorized) return;
@@ -157,13 +219,17 @@ class AppleSubscriptions extends ChangeNotifier {
   }
 
   void _applyStatus(Map<String, dynamic> state) {
+    debugPrint('[IAP] status $state');
     membershipActive = state['active'] == true;
     activeProduct = state['productNo'] as String?;
     lastBillStatus = state['lastStatus'] as int?;
     grantStart = state['startAt'] as int?;
     grantEnd = state['endAt'] as int?;
     if (membershipActive == true) {
-      report(lastBillStatus == 6 ? '订阅失败，请联系客服。' : '');
+      // 购买还在进行时保留提示，否则界面会闪一下又变回空的。
+      if (!purchasing) {
+        report(lastBillStatus == 6 ? '订阅失败，请联系客服。' : '');
+      }
       queue = queue.then((_) => finishDelivered());
     } else if (state['lastStatus'] == 5 || state['lastStatus'] == 6) {
       if (lastBillStatus == 6 && _paidProducts.length == 1) {
@@ -266,6 +332,7 @@ class AppleSubscriptions extends ChangeNotifier {
       // Missing evidence or a failed acknowledgement leaves the transaction unfinished.
     }
     if (closed) return;
+    debugPrint('[IAP] history unresolved=$unresolved');
     if (unresolved.isNotEmpty) {
       report('旧交易尚未核实，请联系客服核对苹果交易号：${unresolved.join('、')}');
     } else {
@@ -329,8 +396,39 @@ class AppleSubscriptions extends ChangeNotifier {
   bool loading = false;
   bool purchasing = false;
   String? purchaseProduct;
-  bool get showSubscribe => purchaseProduct == null && membershipActive != true;
   bool closed = false;
+
+  int? tierOf(String product) => _tiers[product];
+
+  /// 当前生效套餐对应的 App Store 商品 ID。
+  String? get activeProductID {
+    final product = activeProduct;
+    if (product == null) return null;
+    for (final entry in numbers.entries) {
+      if (entry.value == product) return entry.key;
+    }
+    return null;
+  }
+
+  /// 当前套餐名称，商品信息缺失时返回 null。
+  String? get activeProductTitle {
+    final id = activeProductID;
+    if (id == null) return null;
+    for (final product in products) {
+      if (product.id == id) return product.title;
+    }
+    return null;
+  }
+
+  bool isCurrentPlan(String product) =>
+      membershipActive == true && product == activeProductID;
+
+  /// 目标档位是否高于当前档位。级别数字越小越高级。
+  bool isUpgrade(String product) {
+    final target = _tiers[product];
+    final current = _tiers[activeProductID ?? ''];
+    return target != null && current != null && target < current;
+  }
 
   void report(String value) {
     if (closed) return;
@@ -362,6 +460,13 @@ class AppleSubscriptions extends ChangeNotifier {
         for (final p in plans)
           p['productId'] as String: p['productNo'] as String,
       };
+      _tiers.clear();
+      for (final p in plans) {
+        final tier = p['tier'];
+        if (tier is int && tier > 0) {
+          _tiers[p['productId'] as String] = tier;
+        }
+      }
       if (!await store.isAvailable()) throw StateError('store unavailable');
       final result = numbers.isEmpty
           ? null
@@ -515,6 +620,7 @@ class AppleSubscriptions extends ChangeNotifier {
 
   Future<void> process(PurchaseDetails p) async {
     if (closed) return;
+    debugPrint('[IAP] process ${p.productID} ${p.status} ${p.purchaseID}');
     final owner = p is SK2PurchaseDetails
         ? p.appAccountToken?.toLowerCase()
         : null;
@@ -582,7 +688,10 @@ class AppleSubscriptions extends ChangeNotifier {
     if (seen.contains(key) && !pending.containsKey(key)) return;
     pending[key] = p;
     final number = numbers[p.productID];
-    if (number == null || accountToken == null) return;
+    if (number == null || accountToken == null) {
+      debugPrint('[IAP] drop: no plan mapping for ${p.productID}');
+      return;
+    }
     if (owner == null) {
       pending.remove(key);
       if (matchesPurchase) purchaseProduct = null;
@@ -637,15 +746,19 @@ class AppleSubscriptions extends ChangeNotifier {
         return;
       }
       if (result == AppleConfirmation.accepted) handedOff.add(key);
-      if (membershipActive == true) {
+      if (membershipActive == true && activeProduct == number) {
         report('');
       } else if (lastBillStatus != 5 && lastBillStatus != 6) {
-        report('等待计费通知。');
+        report(membershipActive == true ? '升级已提交，等待计费确认。' : '等待计费通知。');
       }
       await finishDelivered();
     } catch (_) {
       if (!closed) {
-        report(membershipActive == true ? '' : '提交结果暂未确认，请保留交易号 $key。');
+        report(
+          membershipActive == true && activeProduct == number
+              ? ''
+              : '提交结果暂未确认，请保留交易号 $key。',
+        );
       }
       seen.remove(key);
     } finally {
@@ -720,19 +833,43 @@ class AppleSubscriptionPage extends StatelessWidget {
           padding: const EdgeInsets.all(20),
           children: [
             if (sub.membershipActive != null)
-              Text(sub.membershipActive! ? '会员有效' : '当前未开通会员'),
+              Text(
+                sub.membershipActive!
+                    ? _activePlanLabel(sub)
+                    : '当前未开通会员',
+              ),
             if (sub.message.isNotEmpty) Text(sub.message),
             if (!sub.loading && sub.products.isEmpty) const Text('暂无可售订阅'),
             for (final product in sub.products)
               ListTile(
                 title: Text(product.title),
-                subtitle: Text(product.price),
-                trailing: !sub.canBuy(product.id)
-                    ? null
-                    : TextButton(
+                subtitle: Text(
+                  sub.isUpgrade(product.id)
+                      ? '${product.price} · 升级后立即生效，剩余时间由 Apple 按比例退还'
+                      : product.price,
+                ),
+                trailing: sub.canBuy(product.id)
+                    ? TextButton(
                         onPressed: busy ? null : () => sub.start(product),
-                        child: const Text('订阅'),
-                      ),
+                        child: Text(sub.isUpgrade(product.id) ? '升级' : '订阅'),
+                      )
+                    : sub.isCurrentPlan(product.id)
+                    ? const Text('当前套餐')
+                    : null,
+              ),
+            if (sub.membershipActive == true &&
+                !sub.products.any((product) => sub.canBuy(product.id)))
+              const Text('更换套餐或取消请在 App Store 的「管理订阅」中操作。'),
+            // 联调用：即使购买流程卡住也要能点，否则无法自救。
+            if (kDebugMode)
+              TextButton(
+                onPressed: () => sub.clearLocalPurchases(),
+                child: const Text('清除本地交易记录'),
+              ),
+            if (kDebugMode)
+              TextButton(
+                onPressed: () => sub.discardUnfinishedTransactions(),
+                child: const Text('结束未完成的苹果交易'),
               ),
             TextButton(
               onPressed: busy ? null : () => sub.start(),
@@ -747,4 +884,17 @@ class AppleSubscriptionPage extends StatelessWidget {
       ),
     );
   }
+}
+
+String _activePlanLabel(AppleSubscriptions sub) {
+  final title = sub.activeProductTitle;
+  final end = sub.grantEnd;
+  if (title == null) return '会员有效';
+  return end == null ? '当前套餐：$title' : '当前套餐：$title，有效期至 ${_day(end)}';
+}
+
+String _day(int millis) {
+  final date = DateTime.fromMillisecondsSinceEpoch(millis);
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${date.year}-${two(date.month)}-${two(date.day)}';
 }

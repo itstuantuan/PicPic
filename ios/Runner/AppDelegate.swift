@@ -20,6 +20,16 @@ import UniformTypeIdentifiers
     HomeTabBarFactory.register(with: registrar)
     let settings = FlutterMethodChannel(name: "viitorcam/settings", binaryMessenger: registrar.messenger())
     settings.setMethodCallHandler { call, reply in
+      if call.method == "requestInitialCameraPermission" {
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined else {
+          reply(nil)
+          return
+        }
+        AVCaptureDevice.requestAccess(for: .video) { _ in
+          DispatchQueue.main.async { reply(nil) }
+        }
+        return
+      }
       if call.method == "cameraPermissionStatus" {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized: reply("granted")

@@ -93,11 +93,31 @@ class _ViewfinderState extends State<Viewfinder> {
     if (!widget.demo) startCamera();
   }
 
+  bool showingCameraGuide = false;
+
+  Future<void> showCameraPermissionGuide() async {
+    if (showingCameraGuide) return;
+    showingCameraGuide = true;
+    try {
+      await MediaAccess.camera.guide(context);
+    } finally {
+      showingCameraGuide = false;
+    }
+  }
+
   void startCamera() {
     session = (widget.acquireCamera?.call() ?? ShootSession())
       ..addListener(refresh);
     guideCamera = session!.controller;
     zoom = session!.initialZoom;
+    final current = session!;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await current.ready;
+      if (mounted && !working && current.permissionDenied &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        await showCameraPermissionGuide();
+      }
+    });
   }
 
   void refresh() {
@@ -153,7 +173,7 @@ class _ViewfinderState extends State<Viewfinder> {
         await current.ready;
         if (!mounted || session != current) return;
         if (current.permissionDenied) {
-          await MediaAccess.camera.guide(context);
+          await showCameraPermissionGuide();
         } else if (current.needsPermissionRequest) {
           current.configure(requestPermission: true);
           await current.ready;

@@ -193,7 +193,9 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: Viewfinder(demo: false)));
     await tester.pumpAndSettle();
     expect(find.text('权限设置'), findsNothing);
-    expect(find.text('前往设置开启相机权限？'), findsNothing);
+    expect(find.text('前往设置开启相机权限？'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('拍照'));
     await tester.pumpAndSettle();
     expect(find.text('前往设置开启相机权限？'), findsOneWidget);

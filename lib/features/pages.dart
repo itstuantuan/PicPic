@@ -151,7 +151,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                         alignment: Alignment.centerLeft,
                         child: SvgPicture.asset(
                           'assets/home_wordmark.svg',
-                          width: 135.775,
+                          width: 139,
                           height: 28,
                           semanticsLabel: 'ViiTor Cam',
                         ),

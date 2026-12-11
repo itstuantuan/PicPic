@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'auth/account_service.dart';
@@ -51,6 +52,13 @@ class _WelcomeNoticeGateState extends State<WelcomeNoticeGate> {
         await prefs?.setBool(seenKey, true);
       } on Exception {
         // A storage failure must not prevent entering the app.
+      }
+      if (!mounted) return;
+      try {
+        await const OptionalMethodChannel('viitorcam/settings')
+            .invokeMethod<void>('requestInitialCameraPermission');
+      } on PlatformException {
+        // Camera access can still be requested from the viewfinder.
       }
     }
     if (!mounted) return;
@@ -113,7 +121,7 @@ class _NoticeTextState extends State<_NoticeText> {
           ),
           const TextSpan(text: '\n\n相机与照片\n', style: heading),
           const TextSpan(
-            text: '使用拍摄功能时，我们将申请相机权限；保存照片时，将按需申请相册写入权限。姿势识别在你的设备本地完成，拍摄照片保存到你的手机相册。',
+            text: '首次使用时，我们将申请相机权限，用于实时取景和拍照；保存照片时，将按需申请相册写入权限。姿势识别在你的设备本地完成，拍摄照片保存到你的手机相册。',
           ),
           const TextSpan(text: '\n\n管理个人信息\n', style: heading),
           const TextSpan(

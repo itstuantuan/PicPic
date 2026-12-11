@@ -38,7 +38,8 @@ class _Account extends Fake implements AccountService {
 }
 
 class _RestoredAccount extends _Account {
-  _RestoredAccount({this.businessLifetime});
+  _RestoredAccount({this.businessLifetime, this.failures = 0});
+  final int failures;
   @override
   final Duration? businessLifetime;
   int exchanges = 0;
@@ -48,6 +49,7 @@ class _RestoredAccount extends _Account {
   @override
   Future<AccountSession?> verifySession(AccountSession value) async {
     exchanges++;
+    if (exchanges <= failures) throw StateError('验证失败');
     return value;
   }
 }
@@ -90,10 +92,7 @@ void main() {
       final service = _RestoredAccount(businessLifetime: lifetime);
       await tester.pumpWidget(
         MaterialApp(
-          home: AuthGate(
-            service: service,
-            builder: (_, _) => const Text('主页'),
-          ),
+          home: AuthGate(service: service, builder: (_, _) => const Text('主页')),
         ),
       );
       await tester.pump();
@@ -108,7 +107,7 @@ void main() {
     });
   }
 
-  testWidgets('并发 401 只续签一次，新会话仍被拒绝则等待手动重试', (tester) async {
+  testWidgets('并发 401 只续签一次，新会话仍被拒绝则返回登录页', (tester) async {
     final service = _RestoredAccount();
     late VoidCallback reject;
     await tester.pumpWidget(
@@ -131,13 +130,24 @@ void main() {
     stale();
     reject();
     await tester.pumpAndSettle();
-    expect(find.text('无法验证登录状态，点击重试'), findsOneWidget);
+    expect(find.text('通过 Apple 继续'), findsOneWidget);
     expect(service.exchanges, 2);
-    await tester.tap(find.text('无法验证登录状态，点击重试'));
-    await tester.pumpAndSettle();
-    expect(service.exchanges, 3);
-    expect(find.text('订阅'), findsOneWidget);
   });
+
+  for (final failures in [1, 2]) {
+    testWidgets('会话验证失败 $failures 次时自动重试一次', (tester) async {
+      final service = _RestoredAccount(failures: failures);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AuthGate(service: service, builder: (_, _) => const Text('主页')),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+      expect(service.exchanges, 2);
+      expect(find.text(failures == 1 ? '主页' : '通过 Apple 继续'), findsOneWidget);
+    });
+  }
 
   testWidgets('手机号与验证码格式、出错提示及独立倒计时', (t) async {
     t.platformDispatcher.localeTestValue = const Locale('zh', 'CN');

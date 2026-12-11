@@ -299,7 +299,7 @@ void main() {
     store.updates.add([_purchase('owner'), _purchase('owner')]);
     await tester.pump();
     expect(api.queries, isEmpty);
-    expect(sub.showSubscribe, isTrue);
+    expect(sub.canBuy('monthly'), isTrue);
     sub.dispose();
     await api.callbacks.close();
     await store.updates.close();
@@ -388,7 +388,7 @@ void main() {
       api.callbacks.add({'active': false, 'lastStatus': 6});
       await tester.pump();
       expect(sub.message, contains('联系客服'));
-      expect(sub.showSubscribe, isTrue);
+      expect(sub.canBuy('monthly'), isTrue);
       sub.dispose();
       await api.callbacks.close();
       await store.updates.close();
